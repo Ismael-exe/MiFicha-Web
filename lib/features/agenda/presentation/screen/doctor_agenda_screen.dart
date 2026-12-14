@@ -945,15 +945,17 @@ class _DoctorAgendaScreenState extends State<DoctorAgendaScreen> {
 
     final changedSlots = <ScheduleSlot>[];
     if (editing != null) {
+      final weekday = result.days.first;
+      final effectiveFrom = weekday == editing.weekday ? result.effectiveFrom : null;
       changedSlots.add(
         editing.copyWith(
-          weekday: result.days.first,
+          weekday: weekday,
           startTime: result.startTime,
           endTime: result.endTime,
           maxSlots: result.maxSlots,
           turno: result.turno,
-          effectiveFrom: result.effectiveFrom,
-          clearEffectiveFrom: result.effectiveFrom == null,
+          effectiveFrom: effectiveFrom,
+          clearEffectiveFrom: effectiveFrom == null,
         ),
       );
     } else {
