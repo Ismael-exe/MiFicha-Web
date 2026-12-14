@@ -692,6 +692,40 @@ class _HospitalReportsScreenState extends State<HospitalReportsScreen> {
     );
   }
 
+  Widget _buildDateButton({
+    required String label,
+    required DateTime date,
+    required bool isStart,
+  }) {
+    final isCustom = _datePreset == DateRangePreset.custom;
+
+    return OutlinedButton.icon(
+      onPressed: () => _pickReportDate(isStart: isStart),
+      icon: const Icon(Icons.calendar_today_outlined, size: 16),
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(140, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        foregroundColor: _indigoAccent,
+        backgroundColor: isCustom
+            ? _indigoAccent.withValues(alpha: 0.08)
+            : AppColors.surfaceWhite,
+        side: BorderSide(color: _indigoAccent.withValues(alpha: 0.35)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      ),
+      label: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 11)),
+          Text(
+            _formatShortDate(date),
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildFilterBar(bool isCompact) {
     final range = _effectiveDateRange;
     final presets = [
@@ -746,19 +780,15 @@ class _HospitalReportsScreenState extends State<HospitalReportsScreen> {
                     _loadReportSummary();
                   },
                 ),
-              OutlinedButton.icon(
-                onPressed: () => _pickReportDate(isStart: true),
-                icon: const Icon(Icons.date_range_rounded),
-                label: Text(
-                  'Fecha de inicio: ${_formatShortDate(range.start)}',
-                ),
+              _buildDateButton(
+                label: 'Fecha de inicio',
+                date: range.start,
+                isStart: true,
               ),
-              OutlinedButton.icon(
-                onPressed: () => _pickReportDate(isStart: false),
-                icon: const Icon(Icons.date_range_rounded),
-                label: Text(
-                  'Fecha final: ${_formatShortDate(range.end)}',
-                ),
+              _buildDateButton(
+                label: 'Fecha final',
+                date: range.end,
+                isStart: false,
               ),
             ],
           ),
