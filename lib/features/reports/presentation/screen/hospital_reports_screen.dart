@@ -1447,6 +1447,14 @@ class _HospitalReportsScreenState extends State<HospitalReportsScreen> {
                     titleFontSize: titleFontSize,
                     bodyFontSize: bodyFontSize,
                   ),
+                  // FilledButton(
+                  //   onPressed: () {
+                  //     ScaffoldMessenger.of(context).showSnackBar(
+                  //       const SnackBar(content: Text('Botón de prueba pulsado')),
+                  //     );
+                  //   },
+                  //   child: const Text('Prueba'),
+                  // ),
                   if (_isLoading) ...[
                     const SizedBox(height: 10),
                     const LinearProgressIndicator(

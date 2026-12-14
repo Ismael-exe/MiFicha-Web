@@ -936,6 +936,14 @@ class _ResolveAppealsScreenState extends State<ResolveAppealsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   header,
+                  // FilledButton(
+                  //   onPressed: () {
+                  //     ScaffoldMessenger.of(context).showSnackBar(
+                  //       const SnackBar(content: Text('Botón de prueba pulsado')),
+                  //     );
+                  //   },
+                  //   child: const Text('Prueba'),
+                  // ),
                   const SizedBox(height: 16),
                   filters,
                   const SizedBox(height: 16),

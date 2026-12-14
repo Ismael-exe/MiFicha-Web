@@ -159,7 +159,10 @@ class _WebHomeShellState extends State<WebHomeShell> {
         icon: Icons.person_outline_rounded,
         group: 'Cuenta',
         allowedRoles: const [UserRole.doctor, UserRole.admin],
-        builder: (_) => DoctorProfileScreen(initialEmail: widget.userEmail),
+        builder: (_) => DoctorProfileScreen(
+          initialEmail: widget.userEmail,
+          isAdmin: _isAdmin,
+        ),
       ),
     ];
 

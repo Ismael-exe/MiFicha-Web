@@ -9,10 +9,12 @@ import '../../../../services/auth_service.dart';
 
 class DoctorProfileScreen extends StatefulWidget {
   final String initialEmail;
+  final bool isAdmin;
 
   const DoctorProfileScreen({
     super.key,
     required this.initialEmail,
+    this.isAdmin = false,
   });
 
   @override
@@ -960,6 +962,15 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                     fullName: _fullNameCtrl.text,
                     email: _emailCtrl.text,
                   ),
+                  // if (widget.isAdmin)
+                  //   FilledButton(
+                  //     onPressed: () {
+                  //       ScaffoldMessenger.of(context).showSnackBar(
+                  //         const SnackBar(content: Text('Botón de prueba pulsado')),
+                  //       );
+                  //     },
+                  //     child: const Text('Prueba'),
+                  //   ),
                   if (_isLoadingProfile) ...[
                     const SizedBox(height: 10),
                     const LinearProgressIndicator(

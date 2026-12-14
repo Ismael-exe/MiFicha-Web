@@ -1006,6 +1006,14 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
                     bodyFontSize: bodyFontSize,
                   ),
                   SizedBox(height: sectionGap),
+                  // FilledButton(
+                  //   onPressed: () {
+                  //     ScaffoldMessenger.of(context).showSnackBar(
+                  //       const SnackBar(content: Text('Botón de prueba pulsado')),
+                  //     );
+                  //   },
+                  //   child: const Text('Prueba'),
+                  // ),
                   _buildFilterToolbar(isWide: isWide, isCompact: isCompact),
                   SizedBox(height: sectionGap),
                   Container(

@@ -398,6 +398,14 @@ class _ManageServicesScreenState extends State<ManageServicesScreen> {
                     bodyFontSize: bodyFontSize,
                   ),
                   SizedBox(height: sectionGap),
+                  // FilledButton(
+                  //   onPressed: () {
+                  //     ScaffoldMessenger.of(context).showSnackBar(
+                  //       const SnackBar(content: Text('Botón de prueba pulsado')),
+                  //     );
+                  //   },
+                  //   child: const Text('Prueba'),
+                  // ),
                   _buildToolbar(isWide: isWide, isCompact: isCompact),
                   const SizedBox(height: 12),
                   if (showCount)
