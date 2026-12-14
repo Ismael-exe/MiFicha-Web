@@ -500,22 +500,27 @@ class _HospitalReportsScreenState extends State<HospitalReportsScreen> {
     }
   }
 
-  Future<void> _pickCustomRange() async {
-    final picked = await showDateRangePicker(
+  Future<void> _pickReportDate({required bool isStart}) async {
+    final range = _effectiveDateRange;
+    final picked = await showDatePicker(
       context: context,
-      firstDate: DateTime(2024, 1, 1),
-      lastDate: DateTime.now().add(const Duration(days: 1)),
-      initialDateRange: _customRange,
-      fieldStartLabelText: 'Fecha de inicio',
-      fieldEndLabelText: 'Fecha final',
+      initialDate: isStart ? range.start : range.end,
+      firstDate: isStart ? DateTime(2024, 1, 1) : range.start,
+      lastDate: isStart
+          ? range.end
+          : DateTime.now().add(const Duration(days: 1)),
+      helpText: isStart ? 'Fecha de inicio' : 'Fecha final',
     );
-    if (picked != null) {
-      setState(() {
-        _customRange = picked;
-        _datePreset = DateRangePreset.custom;
-      });
-      await _loadReportSummary();
-    }
+    if (!mounted || picked == null) return;
+
+    setState(() {
+      _customRange = DateTimeRange(
+        start: isStart ? picked : range.start,
+        end: isStart ? range.end : picked,
+      );
+      _datePreset = DateRangePreset.custom;
+    });
+    await _loadReportSummary();
   }
 
   Widget _buildHeaderBanner({
@@ -688,6 +693,7 @@ class _HospitalReportsScreenState extends State<HospitalReportsScreen> {
   }
 
   Widget _buildFilterBar(bool isCompact) {
+    final range = _effectiveDateRange;
     final presets = [
       DateRangePreset.last7Days,
       DateRangePreset.lastMonth,
@@ -740,48 +746,18 @@ class _HospitalReportsScreenState extends State<HospitalReportsScreen> {
                     _loadReportSummary();
                   },
                 ),
-              _AnimatedBounceButton(
-                onTap: _pickCustomRange,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 7,
-                  ),
-                  decoration: BoxDecoration(
-                    color: _datePreset == DateRangePreset.custom
-                        ? _indigoAccent
-                        : AppColors.surfaceWhite,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: _datePreset == DateRangePreset.custom
-                          ? _indigoAccent
-                          : _indigoAccent.withValues(alpha: 0.3),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.date_range_rounded,
-                        size: 15,
-                        color: _datePreset == DateRangePreset.custom
-                            ? Colors.white
-                            : _indigoAccent,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        'Fecha de inicio: ${_formatShortDate(_customRange.start)}\n'
-                        'Fecha final: ${_formatShortDate(_customRange.end)}',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: _datePreset == DateRangePreset.custom
-                              ? Colors.white
-                              : AppColors.navyPrimary,
-                        ),
-                      ),
-                    ],
-                  ),
+              OutlinedButton.icon(
+                onPressed: () => _pickReportDate(isStart: true),
+                icon: const Icon(Icons.date_range_rounded),
+                label: Text(
+                  'Fecha de inicio: ${_formatShortDate(range.start)}',
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _pickReportDate(isStart: false),
+                icon: const Icon(Icons.date_range_rounded),
+                label: Text(
+                  'Fecha final: ${_formatShortDate(range.end)}',
                 ),
               ),
             ],
