@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../../../../../core/theme/app_colors.dart';
+import 'package:mificha_web/core/theme/app_colors.dart';
 import '../screen/doctor_agenda_screen.dart';
 
 class ScheduleFormResult {
@@ -17,7 +17,7 @@ class ScheduleFormResult {
   final TimeOfDay endTime;
   final int maxSlots;
   final String turno;
-  final String effectiveFrom;
+  final String? effectiveFrom;
 }
 
 class ScheduleFormDialog extends StatefulWidget {
@@ -58,8 +58,11 @@ class _ScheduleFormDialogState extends State<ScheduleFormDialog> {
   late TimeOfDay _end;
   late String _turno;
   late DateTime _effectiveDate;
+  bool _pickedEffectiveDate = false;
   late final TextEditingController _slotsCtrl;
   String? _errorBanner;
+
+  int get _slotCapacity => ScheduleSlot.capacityForRange(_start, _end);
 
   @override
   void initState() {
@@ -157,6 +160,7 @@ class _ScheduleFormDialogState extends State<ScheduleFormDialog> {
       final clean = DateTime(picked.year, picked.month, picked.day);
       setState(() {
         _effectiveDate = clean;
+        _pickedEffectiveDate = true;
         _chosenDays
           ..clear()
           ..add(clean.weekday);
@@ -179,6 +183,17 @@ class _ScheduleFormDialogState extends State<ScheduleFormDialog> {
     });
   }
 
+  String? _effectiveFromForRequest() {
+    final editing = widget.editing;
+    if (editing != null) {
+      final original = _parseDateYyyyMmDd(editing.effectiveFrom);
+      if (!_pickedEffectiveDate || DateUtils.isSameDay(_effectiveDate, original)) {
+        return null;
+      }
+    }
+    return _formatDateYyyyMmDd(_effectiveDate);
+  }
+
   void _submit() {
     if (!_formKey.currentState!.validate()) return;
     if (_chosenDays.isEmpty) {
@@ -194,6 +209,14 @@ class _ScheduleFormDialogState extends State<ScheduleFormDialog> {
       setState(
         () => _errorBanner =
             'La hora de fin debe ser posterior a la hora de inicio.',
+      );
+      return;
+    }
+
+    if (_slotCapacity == 0) {
+      setState(
+        () => _errorBanner =
+            'El horario debe durar al menos ${ScheduleSlot.minutesPerToken} minutos.',
       );
       return;
     }
@@ -217,22 +240,29 @@ class _ScheduleFormDialogState extends State<ScheduleFormDialog> {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
 
+    final editing = widget.editing;
+    final effectiveFrom = _effectiveFromForRequest();
+    final originalDate = _parseDateYyyyMmDd(editing?.effectiveFrom);
     for (final day in _chosenDays) {
       final dateForDay = _chosenDays.length == 1 && _effectiveDate.weekday == day
           ? _effectiveDate
           : _nextDateForWeekday(today, day);
-      final formattedDate = _formatDateYyyyMmDd(dateForDay);
+      final overlapDate = editing == null
+          ? _formatDateYyyyMmDd(dateForDay)
+          : effectiveFrom ??
+                (originalDate == null ? '' : _formatDateYyyyMmDd(originalDate));
 
       if (widget.hasOverlap(
         weekday: day,
         startMin: startMin,
         endMin: endMin,
-        effectiveFrom: formattedDate,
-        ignoreId: widget.editing?.id,
+        effectiveFrom: overlapDate,
+        ignoreId: editing?.id,
       )) {
+        final dateLabel = overlapDate.isEmpty ? 'la vigencia actual' : overlapDate;
         setState(
           () => _errorBanner =
-              'Ya existe un bloque con esa misma fecha de inicio ($formattedDate) y rango (${widget.formatTime(_start)} - ${widget.formatTime(_end)}).',
+              'Ya existe un bloque que se traslapa con este horario para $dateLabel.',
         );
         return;
       }
@@ -244,15 +274,24 @@ class _ScheduleFormDialogState extends State<ScheduleFormDialog> {
         days: _chosenDays,
         startTime: _start,
         endTime: _end,
-        maxSlots: int.parse(_slotsCtrl.text.trim()),
+        maxSlots: ScheduleSlot.limitTokens(
+          int.parse(_slotsCtrl.text.trim()),
+          _start,
+          _end,
+        ),
         turno: _turno,
-        effectiveFrom: _formatDateYyyyMmDd(_effectiveDate),
+        effectiveFrom: effectiveFrom,
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final capacity = _slotCapacity;
+    final requested = int.tryParse(_slotsCtrl.text.trim());
+    final willReduce = requested != null && requested > capacity;
+    final keepsCurrentDate =
+        widget.editing != null && _effectiveFromForRequest() == null;
     final startBtn = OutlinedButton.icon(
       onPressed: () => _pickTime(true),
       icon: const Icon(Icons.access_time_rounded, color: _indigoAccent),
@@ -322,6 +361,7 @@ class _ScheduleFormDialogState extends State<ScheduleFormDialog> {
                             ..clear()
                             ..add(entry.key);
                           _effectiveDate = _nextDateForWeekday(today, entry.key);
+                          _pickedEffectiveDate = false;
                         });
                       },
                     );
@@ -380,9 +420,11 @@ class _ScheduleFormDialogState extends State<ScheduleFormDialog> {
                   ),
                 ),
                 const SizedBox(height: 4),
-                const Text(
-                  'Aplica desde esta fecha y se repite todas las semanas en el día elegido.',
-                  style: TextStyle(
+                Text(
+                  keepsCurrentDate
+                      ? 'Se conserva la fecha de inicio al cambiar el día semanal.'
+                      : 'Aplica desde esta fecha y se repite cada semana en el día elegido.',
+                  style: const TextStyle(
                     fontSize: 11.5,
                     color: AppColors.slateText,
                   ),
@@ -395,17 +437,25 @@ class _ScheduleFormDialogState extends State<ScheduleFormDialog> {
                     color: _tealVibrant,
                   ),
                   label: Text(
-                    'Desde: ${_formatDateYyyyMmDd(_effectiveDate)} (${widget.weekdayNames[_effectiveDate.weekday] ?? ''})',
+                    keepsCurrentDate
+                        ? 'Cambiar fecha de inicio'
+                        : 'Desde: ${_formatDateYyyyMmDd(_effectiveDate)} (${widget.weekdayNames[_effectiveDate.weekday] ?? ''})',
                   ),
                 ),
                 const SizedBox(height: 16),
                 TextFormField(
                   controller: _slotsCtrl,
                   keyboardType: TextInputType.number,
+                  onChanged: (_) => setState(() => _errorBanner = null),
                   decoration: InputDecoration(
                     filled: true,
                     fillColor: AppColors.surfaceWhite,
                     labelText: 'Cupos máximos (número de fichas)',
+                    helperText: capacity < 1
+                        ? null
+                        : willReduce
+                        ? 'Al guardar se ajustará a $capacity cupos.'
+                        : 'Hasta $capacity cupos para este horario.',
                     prefixIcon: const Icon(
                       Icons.confirmation_number_outlined,
                       color: _tealVibrant,
@@ -416,8 +466,8 @@ class _ScheduleFormDialogState extends State<ScheduleFormDialog> {
                   ),
                   validator: (v) {
                     final n = int.tryParse(v?.trim() ?? '');
-                    if (n == null || n <= 0 || n > 200) {
-                      return 'Ingresa un número de cupos válido (1 a 200)';
+                    if (n == null || n <= 0) {
+                      return 'Ingresa un número de cupos mayor que cero';
                     }
                     return null;
                   },
