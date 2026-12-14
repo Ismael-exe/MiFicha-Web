@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../../../../../core/theme/app_colors.dart';
+import 'package:mificha_web/core/theme/app_colors.dart';
 import '../screen/doctor_agenda_screen.dart';
 
 class AgendaSlotCard extends StatelessWidget {
