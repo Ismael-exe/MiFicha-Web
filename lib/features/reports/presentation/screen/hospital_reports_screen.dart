@@ -172,14 +172,6 @@ class _HospitalReportsScreenState extends State<HospitalReportsScreen> {
     return DateTimeRange(start: start, end: end);
   }
 
-  String get _activePeriodLabel {
-    final range = _effectiveDateRange;
-    if (_datePreset == DateRangePreset.custom) {
-      return '${_formatShortDate(range.start)} – ${_formatShortDate(range.end)}';
-    }
-    return '${_datePreset.label} (${_formatShortDate(range.start)} – ${_formatShortDate(range.end)})';
-  }
-
   String _extractApiError(http.Response response, String fallback) {
     try {
       if (response.body.isEmpty) return '$fallback (${response.statusCode})';
@@ -514,6 +506,8 @@ class _HospitalReportsScreenState extends State<HospitalReportsScreen> {
       firstDate: DateTime(2024, 1, 1),
       lastDate: DateTime.now().add(const Duration(days: 1)),
       initialDateRange: _customRange,
+      fieldStartLabelText: 'Fecha de inicio',
+      fieldEndLabelText: 'Fecha final',
     );
     if (picked != null) {
       setState(() {
@@ -776,9 +770,8 @@ class _HospitalReportsScreenState extends State<HospitalReportsScreen> {
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        _datePreset == DateRangePreset.custom
-                            ? _activePeriodLabel
-                            : 'Rango personalizado',
+                        'Fecha de inicio: ${_formatShortDate(_customRange.start)}\n'
+                        'Fecha final: ${_formatShortDate(_customRange.end)}',
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w700,
