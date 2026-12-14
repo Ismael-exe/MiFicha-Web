@@ -32,6 +32,20 @@ void main() {
     );
   });
 
+  test('el bloque deja de ser editable a medianoche del hospital', () {
+    final slot = ScheduleSlot(
+      weekday: DateTime.tuesday,
+      startTime: start,
+      endTime: eleven,
+      maxSlots: 10,
+      turno: 'MAÑANA',
+      effectiveUntil: '2026-12-14',
+    );
+
+    expect(slot.hasEndedAt(DateTime.utc(2026, 12, 14, 3, 59)), isFalse);
+    expect(slot.hasEndedAt(DateTime.utc(2026, 12, 14, 4)), isTrue);
+  });
+
   test('un bloque nuevo lleva vigencia y obtiene su ID del servidor', () {
     final slot = ScheduleSlot(
       weekday: DateTime.monday,
@@ -74,6 +88,7 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
+          expect(find.byTooltip('Editar'), findsOneWidget);
           await tester.tap(find.byTooltip('Editar'));
           await tester.pumpAndSettle();
           if (viaCalendar) {
@@ -104,6 +119,17 @@ void main() {
               request.url.path == '/api/v1/doctors/schedules/doctor-de-prueba') {
             return _jsonResponse(200, {
               'schedules': [
+                {
+                  'id': 'bloque-anterior',
+                  'day_of_week': 'TUESDAY',
+                  'start_time': '08:00:00',
+                  'end_time': '11:00:00',
+                  'turno': 'MAÑANA',
+                  'max_tokens': 10,
+                  'is_active': true,
+                  'effective_from': '2023-12-26',
+                  'effective_until': '2024-01-01',
+                },
                 {
                   'id': 'bloque-de-prueba',
                   'day_of_week': 'MONDAY',
