@@ -13,6 +13,18 @@ import '../widgets/agenda_slots_table.dart';
 import '../widgets/schedule_form_dialog.dart';
 
 class ScheduleSlot {
+  static const int minutesPerToken = 15;
+
+  static const Map<int, String> _weekdayToApi = {
+    1: 'MONDAY',
+    2: 'TUESDAY',
+    3: 'WEDNESDAY',
+    4: 'THURSDAY',
+    5: 'FRIDAY',
+    6: 'SATURDAY',
+    7: 'SUNDAY',
+  };
+
   final String? id;
   final bool isPersisted;
   final int weekday;
@@ -46,6 +58,37 @@ class ScheduleSlot {
 
   int get startMinutes => startTime.hour * 60 + startTime.minute;
   int get endMinutes => endTime.hour * 60 + endTime.minute;
+
+  static int capacityForRange(TimeOfDay start, TimeOfDay end) {
+    final duration = (end.hour - start.hour) * 60 + end.minute - start.minute;
+    return duration > 0 ? duration ~/ minutesPerToken : 0;
+  }
+
+  static int limitTokens(int requested, TimeOfDay start, TimeOfDay end) {
+    final capacity = capacityForRange(start, end);
+    return requested > capacity ? capacity : requested;
+  }
+
+  static String _formatTimeForApi(TimeOfDay t) {
+    final h = t.hour.toString().padLeft(2, '0');
+    final m = t.minute.toString().padLeft(2, '0');
+    return '$h:$m:00';
+  }
+
+  Map<String, Object> toApiJson() {
+    final scheduleId = id?.trim();
+    final startDate = effectiveFrom?.trim();
+    return {
+      if (isPersisted && scheduleId != null && scheduleId.isNotEmpty)
+        'id': scheduleId,
+      'day_of_week': _weekdayToApi[weekday] ?? 'MONDAY',
+      'start_time': _formatTimeForApi(startTime),
+      'end_time': _formatTimeForApi(endTime),
+      'turno': turno,
+      'max_tokens': maxSlots,
+      if (startDate != null && startDate.isNotEmpty) 'effective_from': startDate,
+    };
+  }
 
   ScheduleSlot copyWith({
     String? id,
@@ -105,16 +148,6 @@ class _DoctorAgendaScreenState extends State<DoctorAgendaScreen> {
     5: 'Viernes',
     6: 'Sábado',
     7: 'Domingo',
-  };
-
-  static const Map<int, String> _weekdayToApi = {
-    1: 'MONDAY',
-    2: 'TUESDAY',
-    3: 'WEDNESDAY',
-    4: 'THURSDAY',
-    5: 'FRIDAY',
-    6: 'SATURDAY',
-    7: 'SUNDAY',
   };
 
   int? _selectedDayFilter;
@@ -199,12 +232,6 @@ class _DoctorAgendaScreenState extends State<DoctorAgendaScreen> {
     return '$h:$m';
   }
 
-  String _formatTimeForApi(TimeOfDay t) {
-    final h = t.hour.toString().padLeft(2, '0');
-    final m = t.minute.toString().padLeft(2, '0');
-    return '$h:$m:00';
-  }
-
   String _formatDateYyyyMmDd(DateTime d) {
     final y = d.year.toString().padLeft(4, '0');
     final m = d.month.toString().padLeft(2, '0');
@@ -234,39 +261,62 @@ class _DoctorAgendaScreenState extends State<DoctorAgendaScreen> {
     return TimeOfDay(hour: hour, minute: minute);
   }
 
-  String _extractApiError(http.Response response, String fallback) {
+  String _extractApiError(
+    http.Response response,
+    String fallback, {
+    bool includeStatus = false,
+  }) {
+    String withStatus(String message) => includeStatus
+        ? 'HTTP ${response.statusCode} · $message'
+        : message;
+
     try {
-      if (response.body.isEmpty) return '$fallback (${response.statusCode})';
-      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final decoded = response.bodyBytes.isEmpty
+          ? null
+          : jsonDecode(utf8.decode(response.bodyBytes));
       if (decoded is Map<String, dynamic>) {
         final detail = decoded['detail'];
         if (detail is Map<String, dynamic>) {
-          final msg = detail['message']?.toString().trim();
-          final targetDate = detail['target_date']?.toString().trim();
-          final reason = detail['reason']?.toString().trim();
-          if (msg != null && msg.isNotEmpty) {
-            final extras = <String>[
-              if (targetDate != null && targetDate.isNotEmpty)
-                'Fecha: $targetDate',
-              if (reason == 'date_override') 'Ajuste puntual de fecha',
-            ];
-            return extras.isEmpty ? msg : '$msg (${extras.join(' · ')})';
+          final msg = _errorText(detail['message']);
+          final date = _errorText(detail['target_date'] ?? detail['date']);
+          final reason = _errorText(detail['reason']);
+          final doctor = _errorText(detail['doctor_name'] ?? detail['doctor_id']);
+          final block = _errorText(detail['schedule_id'] ?? detail['block_id']);
+          final extras = <String>[
+            if (date != null) 'Fecha: $date',
+            if (reason == 'date_override') 'Ajuste puntual de fecha',
+            if (includeStatus && reason != null && reason != 'date_override')
+              'Motivo: $reason',
+            if (includeStatus && doctor != null) 'Médico: $doctor',
+            if (includeStatus && block != null) 'Bloque: $block',
+          ];
+          if (includeStatus && extras.isNotEmpty) {
+            final message = msg ?? _errorText(decoded['message']) ?? fallback;
+            return withStatus('$message (${extras.join(' · ')})');
+          }
+          if (msg != null) {
+            return withStatus(extras.isEmpty ? msg : '$msg (${extras.join(' · ')})');
           }
         }
-        if (detail is String && detail.isNotEmpty) return detail;
+        if (detail is String && detail.isNotEmpty) return withStatus(detail);
         if (detail is List && detail.isNotEmpty) {
           final first = detail.first;
           if (first is Map<String, dynamic> && first['msg'] != null) {
-            return first['msg'].toString();
+            return withStatus(first['msg'].toString());
           }
         }
-        if (decoded['message'] is String &&
-            decoded['message'].toString().isNotEmpty) {
-          return decoded['message'].toString();
-        }
+        final message = _errorText(decoded['message']);
+        if (message != null) return withStatus(message);
       }
-    } catch (_) {}
-    return '$fallback (${response.statusCode})';
+    } on FormatException {
+      // Keep the HTTP status when the response is empty or is not JSON.
+    }
+    return includeStatus ? withStatus(fallback) : '$fallback (${response.statusCode})';
+  }
+
+  String? _errorText(Object? value) {
+    final text = value?.toString().trim();
+    return text == null || text.isEmpty ? null : text;
   }
 
   void _showSnack(String msg, {bool isError = false}) {
@@ -457,20 +507,7 @@ class _DoctorAgendaScreenState extends State<DoctorAgendaScreen> {
 
     setState(() => _isSaving = true);
     try {
-      final schedulesPayload = slotsToSend
-          .map(
-            (s) => <String, dynamic>{
-              if (s.isPersisted && s.id != null && s.id!.isNotEmpty) 'id': s.id,
-              'day_of_week': _weekdayToApi[s.weekday] ?? 'MONDAY',
-              'start_time': _formatTimeForApi(s.startTime),
-              'end_time': _formatTimeForApi(s.endTime),
-              'turno': s.turno,
-              'max_tokens': s.maxSlots,
-              if (s.effectiveFrom != null && s.effectiveFrom!.trim().isNotEmpty)
-                'effective_from': s.effectiveFrom!.trim(),
-            },
-          )
-          .toList();
+      final schedulesPayload = slotsToSend.map((slot) => slot.toApiJson()).toList();
 
       final uri = _buildApiUri('/api/v1/doctors/schedules');
       final response = await http
@@ -489,7 +526,11 @@ class _DoctorAgendaScreenState extends State<DoctorAgendaScreen> {
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
         _showSnack(
-          _extractApiError(response, 'No se pudo guardar la agenda'),
+          _extractApiError(
+            response,
+            'No se pudo guardar la agenda',
+            includeStatus: true,
+          ),
           isError: true,
         );
         return;
@@ -866,8 +907,11 @@ class _DoctorAgendaScreenState extends State<DoctorAgendaScreen> {
     String? ignoreId,
   }) {
     for (final s in _slots) {
-      if (s.id == ignoreId || s.weekday != weekday) continue;
-      final sameDate = (s.effectiveFrom ?? '') == effectiveFrom;
+      if ((ignoreId != null && s.id == ignoreId) || s.weekday != weekday) {
+        continue;
+      }
+      final currentDate = s.effectiveFrom?.trim().split('T').first ?? '';
+      final sameDate = currentDate == effectiveFrom;
       if (sameDate && startMin < s.endMinutes && endMin > s.startMinutes) {
         return true;
       }
@@ -876,6 +920,15 @@ class _DoctorAgendaScreenState extends State<DoctorAgendaScreen> {
   }
 
   Future<void> _openScheduleDialog({ScheduleSlot? editing}) async {
+    if (editing != null &&
+        (!editing.isPersisted || (editing.id?.trim().isEmpty ?? true))) {
+      _showSnack(
+        'El horario no tiene un identificador. Actualiza la agenda antes de editarlo.',
+        isError: true,
+      );
+      return;
+    }
+
     final width = MediaQuery.sizeOf(context).width;
     final result = await showDialog<ScheduleFormResult>(
       context: context,
@@ -888,7 +941,7 @@ class _DoctorAgendaScreenState extends State<DoctorAgendaScreen> {
       ),
     );
 
-    if (result == null) return;
+    if (!mounted || result == null) return;
 
     final changedSlots = <ScheduleSlot>[];
     if (editing != null) {
