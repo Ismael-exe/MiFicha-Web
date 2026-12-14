@@ -39,6 +39,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
   late final TextEditingController _specialtyCtrl;
   late final TextEditingController _consultorioCtrl;
 
+  final _emailPasswordCtrl = TextEditingController();
   final _currentPasswordCtrl = TextEditingController();
   final _newPasswordCtrl = TextEditingController();
   final _confirmPasswordCtrl = TextEditingController();
@@ -73,6 +74,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
   }
 
   void _onHeaderFieldsChanged() {
+    if (!_emailChanged) _emailPasswordCtrl.clear();
     if (mounted) setState(() {});
   }
 
@@ -86,6 +88,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
     _phoneCtrl.dispose();
     _specialtyCtrl.dispose();
     _consultorioCtrl.dispose();
+    _emailPasswordCtrl.dispose();
     _currentPasswordCtrl.dispose();
     _newPasswordCtrl.dispose();
     _confirmPasswordCtrl.dispose();
@@ -189,8 +192,8 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
       _originalFullName = fullName;
 
       if (email.isNotEmpty) {
-        _emailCtrl.text = email;
         _originalEmail = email;
+        _emailCtrl.text = email;
       }
 
       _ciCtrl.text = ci;
@@ -266,15 +269,8 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
       body['consultorio'] = nextConsultorio.isEmpty ? null : nextConsultorio;
     }
     if (_emailChanged) {
-      if (_currentPasswordCtrl.text.isEmpty) {
-        _showSnack(
-          'Ingresa tu contraseña actual en el panel de seguridad para cambiar el correo.',
-          isError: true,
-        );
-        return;
-      }
       body['email'] = nextEmail;
-      body['current_password'] = _currentPasswordCtrl.text;
+      body['current_password'] = _emailPasswordCtrl.text;
     }
 
     if (body.isEmpty) {
@@ -309,7 +305,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
           await _applyProfileJson(decoded);
         }
       }
-      _currentPasswordCtrl.clear();
+      _emailPasswordCtrl.clear();
       _showSnack('Datos personales actualizados correctamente.');
     } catch (_) {
       if (!mounted) return;
@@ -319,53 +315,34 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
     }
   }
 
+  void _clearPasswordFields() {
+    _currentPasswordCtrl.clear();
+    _newPasswordCtrl.clear();
+    _confirmPasswordCtrl.clear();
+    setState(() {
+      _obscureCurrent = true;
+      _obscureNew = true;
+      _obscureConfirm = true;
+    });
+  }
+
   Future<void> _updatePassword() async {
-    if (!_passwordFormKey.currentState!.validate()) return;
+    if (_isUpdatingPassword ||
+        !(_passwordFormKey.currentState?.validate() ?? false)) {
+      return;
+    }
 
     setState(() => _isUpdatingPassword = true);
     try {
-      final uri = Uri.parse('${ApiConfig.baseUrl}/auth/change-password');
-      final response = await http
-          .post(
-            uri,
-            headers: AuthService.authHeaders(),
-            body: jsonEncode({
-              'current_password': _currentPasswordCtrl.text,
-              'new_password': _newPasswordCtrl.text,
-              'confirm_password': _confirmPasswordCtrl.text,
-            }),
-          )
-          .timeout(const Duration(seconds: 12));
-
+      final result = await AuthService.changePassword(
+        currentPassword: _currentPasswordCtrl.text,
+        newPassword: _newPasswordCtrl.text,
+        confirmPassword: _confirmPasswordCtrl.text,
+      );
       if (!mounted) return;
 
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        _showSnack(
-          _extractApiError(response, 'No se pudo actualizar la contraseña'),
-          isError: true,
-        );
-        return;
-      }
-
-      _currentPasswordCtrl.clear();
-      _newPasswordCtrl.clear();
-      _confirmPasswordCtrl.clear();
-
-      String successMsg = 'Contraseña actualizada exitosamente.';
-      if (response.body.isNotEmpty) {
-        try {
-          final decoded = jsonDecode(utf8.decode(response.bodyBytes));
-          if (decoded is Map<String, dynamic> &&
-              decoded['message'] is String &&
-              decoded['message'].toString().isNotEmpty) {
-            successMsg = decoded['message'].toString();
-          }
-        } catch (_) {}
-      }
-      _showSnack(successMsg);
-    } catch (_) {
-      if (!mounted) return;
-      _showSnack('Error de conexión al cambiar contraseña.', isError: true);
+      if (result.success) _clearPasswordFields();
+      _showSnack(result.message, isError: !result.success);
     } finally {
       if (mounted) setState(() => _isUpdatingPassword = false);
     }
@@ -740,6 +717,22 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                   return null;
                 },
               ),
+              if (_emailChanged) ...[
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: _emailPasswordCtrl,
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: _inputDecoration(
+                    label: 'Contraseña actual para cambiar el correo',
+                    icon: Icons.lock_outline_rounded,
+                  ),
+                  validator: (value) => value == null || value.isEmpty
+                      ? 'Ingresa tu contraseña actual'
+                      : null,
+                ),
+              ],
               const SizedBox(height: 14),
               if (stackCiPhone) ...[
                 specialtyField,
@@ -804,112 +797,125 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
       ),
       child: Padding(
         padding: EdgeInsets.all(cardPadding),
-        child: Form(
-          key: _passwordFormKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _sectionHeader(
-                icon: Icons.shield_outlined,
-                title: 'Actualizar contraseña',
-                subtitle:
-                    'Usa entre 8 y 72 bytes para proteger tu cuenta (también requerida si cambias de correo).',
-                accentColor: _indigoAccent,
-              ),
-              const SizedBox(height: 18),
-              TextFormField(
-                controller: _currentPasswordCtrl,
-                obscureText: _obscureCurrent,
-                decoration: _inputDecoration(
-                  label: 'Contraseña actual',
-                  icon: Icons.lock_outline_rounded,
-                  suffixIcon: IconButton(
-                    onPressed: () => setState(
-                      () => _obscureCurrent = !_obscureCurrent,
-                    ),
-                    icon: Icon(
-                      _obscureCurrent
-                          ? Icons.visibility_off_outlined
-                          : Icons.visibility_outlined,
-                      size: 20,
-                      color: AppColors.slateText,
-                    ),
-                  ),
-                ),
-                validator: (v) {
-                  if (_emailChanged && (v == null || v.isEmpty)) {
-                    return 'Requerida para cambiar de correo';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 14),
-              TextFormField(
-                controller: _newPasswordCtrl,
-                obscureText: _obscureNew,
-                decoration: _inputDecoration(
-                  label: 'Nueva contraseña',
-                  icon: Icons.key_outlined,
-                  suffixIcon: IconButton(
-                    onPressed: () =>
-                        setState(() => _obscureNew = !_obscureNew),
-                    icon: Icon(
-                      _obscureNew
-                          ? Icons.visibility_off_outlined
-                          : Icons.visibility_outlined,
-                      size: 20,
-                      color: AppColors.slateText,
-                    ),
-                  ),
-                ),
-                validator: (v) {
-                  final val = v ?? '';
-                  if (val.length < 8) {
-                    return 'Mínimo 8 caracteres';
-                  }
-                  if (utf8.encode(val).length > 72) {
-                    return 'Máximo 72 bytes';
-                  }
-                  if (val == _currentPasswordCtrl.text) {
-                    return 'Elige una contraseña distinta a la actual';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 14),
-              TextFormField(
-                controller: _confirmPasswordCtrl,
-                obscureText: _obscureConfirm,
-                decoration: _inputDecoration(
-                  label: 'Confirmar nueva contraseña',
-                  icon: Icons.verified_user_outlined,
-                  suffixIcon: IconButton(
-                    onPressed: () => setState(
-                      () => _obscureConfirm = !_obscureConfirm,
-                    ),
-                    icon: Icon(
-                      _obscureConfirm
-                          ? Icons.visibility_off_outlined
-                          : Icons.visibility_outlined,
-                      size: 20,
-                      color: AppColors.slateText,
-                    ),
-                  ),
-                ),
-                validator: (v) {
-                  if (v != _newPasswordCtrl.text) {
-                    return 'Las contraseñas no coinciden';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 22),
-              _wrapActionButton(
-                button: updatePasswordButton,
-                fullWidth: stackButtons,
-              ),
-            ],
+        child: ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          enabled: !_isUpdatingPassword,
+          leading: const Icon(Icons.shield_outlined, color: _indigoAccent),
+          title: const Text(
+            'Cambiar contraseña',
+            style: TextStyle(fontWeight: FontWeight.w800),
           ),
+          onExpansionChanged: (expanded) {
+            if (!expanded) _clearPasswordFields();
+          },
+          children: [
+            Form(
+              key: _passwordFormKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SizedBox(height: 18),
+                  TextFormField(
+                    controller: _currentPasswordCtrl,
+                    enabled: !_isUpdatingPassword,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    obscureText: _obscureCurrent,
+                    decoration: _inputDecoration(
+                      label: 'Contraseña actual',
+                      icon: Icons.lock_outline_rounded,
+                      suffixIcon: IconButton(
+                        onPressed: () => setState(
+                          () => _obscureCurrent = !_obscureCurrent,
+                        ),
+                        icon: Icon(
+                          _obscureCurrent
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          size: 20,
+                          color: AppColors.slateText,
+                        ),
+                      ),
+                    ),
+                    validator: (v) => v == null || v.isEmpty
+                        ? 'Ingresa tu contraseña actual'
+                        : null,
+                  ),
+                  const SizedBox(height: 14),
+                  TextFormField(
+                    controller: _newPasswordCtrl,
+                    enabled: !_isUpdatingPassword,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    obscureText: _obscureNew,
+                    decoration: _inputDecoration(
+                      label: 'Nueva contraseña',
+                      icon: Icons.key_outlined,
+                      suffixIcon: IconButton(
+                        onPressed: () =>
+                            setState(() => _obscureNew = !_obscureNew),
+                        icon: Icon(
+                          _obscureNew
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          size: 20,
+                          color: AppColors.slateText,
+                        ),
+                      ),
+                    ),
+                    validator: (v) {
+                      final val = v ?? '';
+                      if (val.length < 8) {
+                        return 'Mínimo 8 caracteres';
+                      }
+                      if (utf8.encode(val).length > 72) {
+                        return 'Máximo 72 bytes';
+                      }
+                      if (val == _currentPasswordCtrl.text) {
+                        return 'Elige una contraseña distinta a la actual';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 14),
+                  TextFormField(
+                    controller: _confirmPasswordCtrl,
+                    enabled: !_isUpdatingPassword,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    obscureText: _obscureConfirm,
+                    decoration: _inputDecoration(
+                      label: 'Confirmar nueva contraseña',
+                      icon: Icons.verified_user_outlined,
+                      suffixIcon: IconButton(
+                        onPressed: () => setState(
+                          () => _obscureConfirm = !_obscureConfirm,
+                        ),
+                        icon: Icon(
+                          _obscureConfirm
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          size: 20,
+                          color: AppColors.slateText,
+                        ),
+                      ),
+                    ),
+                    validator: (v) {
+                      if (v != _newPasswordCtrl.text) {
+                        return 'Las contraseñas no coinciden';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 22),
+                  _wrapActionButton(
+                    button: updatePasswordButton,
+                    fullWidth: stackButtons,
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
