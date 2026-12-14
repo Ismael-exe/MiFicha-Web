@@ -90,6 +90,15 @@ class ScheduleSlot {
     };
   }
 
+  bool hasEndedAt(DateTime instant) {
+    final endDate = effectiveUntil?.trim().split('T').first;
+    if (endDate == null || endDate.isEmpty) return false;
+
+    // The backend changes the schedule's validity at hospital midnight (UTC-4).
+    final endsAt = DateTime.tryParse('${endDate}T00:00:00-04:00');
+    return endsAt != null && !instant.isBefore(endsAt);
+  }
+
   ScheduleSlot copyWith({
     String? id,
     bool? isPersisted,
@@ -942,6 +951,14 @@ class _DoctorAgendaScreenState extends State<DoctorAgendaScreen> {
     );
 
     if (!mounted || result == null) return;
+    if (editing?.hasEndedAt(DateTime.now()) == true) {
+      await _loadSchedules();
+      _showSnack(
+        'La vigencia de este horario terminó. Edita su versión vigente.',
+        isError: true,
+      );
+      return;
+    }
 
     final changedSlots = <ScheduleSlot>[];
     if (editing != null) {
@@ -995,9 +1012,12 @@ class _DoctorAgendaScreenState extends State<DoctorAgendaScreen> {
     final titleFontSize = isCompact ? 18.0 : (width < 900 ? 20.0 : 22.0);
     final bodyFontSize = isCompact ? 12.5 : (width < 900 ? 13.0 : 13.5);
 
-    final visibleSlots = _selectedDayFilter == null
-        ? _slots
-        : _slots.where((s) => s.weekday == _selectedDayFilter).toList();
+    final now = DateTime.now();
+    final selectedDay = _selectedDayFilter;
+    final visibleSlots = _slots.where((slot) {
+      return !slot.hasEndedAt(now) &&
+          (selectedDay == null || slot.weekday == selectedDay);
+    }).toList();
 
     return Container(
       color: _canvasTint,
