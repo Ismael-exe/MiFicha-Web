@@ -64,6 +64,11 @@ class _ScheduleFormDialogState extends State<ScheduleFormDialog> {
 
   int get _slotCapacity => ScheduleSlot.capacityForRange(_start, _end);
 
+  bool get _movesWeeklyDay {
+    final editing = widget.editing;
+    return editing != null && !_chosenDays.contains(editing.weekday);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -187,7 +192,9 @@ class _ScheduleFormDialogState extends State<ScheduleFormDialog> {
     final editing = widget.editing;
     if (editing != null) {
       final original = _parseDateYyyyMmDd(editing.effectiveFrom);
-      if (!_pickedEffectiveDate || DateUtils.isSameDay(_effectiveDate, original)) {
+      if (_movesWeeklyDay ||
+          !_pickedEffectiveDate ||
+          DateUtils.isSameDay(_effectiveDate, original)) {
         return null;
       }
     }
@@ -429,19 +436,21 @@ class _ScheduleFormDialogState extends State<ScheduleFormDialog> {
                     color: AppColors.slateText,
                   ),
                 ),
-                const SizedBox(height: 6),
-                OutlinedButton.icon(
-                  onPressed: _pickEffectiveDate,
-                  icon: const Icon(
-                    Icons.calendar_today_rounded,
-                    color: _tealVibrant,
+                if (!_movesWeeklyDay) ...[
+                  const SizedBox(height: 6),
+                  OutlinedButton.icon(
+                    onPressed: _pickEffectiveDate,
+                    icon: const Icon(
+                      Icons.calendar_today_rounded,
+                      color: _tealVibrant,
+                    ),
+                    label: Text(
+                      keepsCurrentDate
+                          ? 'Cambiar fecha de inicio'
+                          : 'Desde: ${_formatDateYyyyMmDd(_effectiveDate)} (${widget.weekdayNames[_effectiveDate.weekday] ?? ''})',
+                    ),
                   ),
-                  label: Text(
-                    keepsCurrentDate
-                        ? 'Cambiar fecha de inicio'
-                        : 'Desde: ${_formatDateYyyyMmDd(_effectiveDate)} (${widget.weekdayNames[_effectiveDate.weekday] ?? ''})',
-                  ),
-                ),
+                ],
                 const SizedBox(height: 16),
                 TextFormField(
                   controller: _slotsCtrl,
