@@ -1,5 +1,11 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+
+// Ajusta estas rutas relativas si tu api_config.dart / auth_service.dart están en otra subcarpeta:
+import '../../../../core/api_config.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../services/auth_service.dart';
 
 class DoctorProfileScreen extends StatefulWidget {
   final String initialEmail;
@@ -20,20 +26,30 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
   static const Color _tealBright = Color(0xFF14B8A6);
   static const Color _indigoAccent = Color(0xFF1D4ED8);
 
+  static final RegExp _boliviaPhoneRegex = RegExp(r'^[67][0-9]{7}$');
+  static const int _maxConsultorioLength = 64;
+
   final _profileFormKey = GlobalKey<FormState>();
   final _passwordFormKey = GlobalKey<FormState>();
 
-  // TODO [BACKEND]: Cargar datos reales del médico autenticado desde GET /api/v1/auth/me
   late final TextEditingController _fullNameCtrl;
   late final TextEditingController _emailCtrl;
   late final TextEditingController _ciCtrl;
   late final TextEditingController _phoneCtrl;
   late final TextEditingController _specialtyCtrl;
+  late final TextEditingController _consultorioCtrl;
 
   final _currentPasswordCtrl = TextEditingController();
   final _newPasswordCtrl = TextEditingController();
   final _confirmPasswordCtrl = TextEditingController();
 
+  String _originalFullName = '';
+  String _originalCi = '';
+  String _originalPhone = '';
+  String _originalEmail = '';
+  String _originalConsultorio = '';
+  String? _serviceId;
+  bool _isLoadingProfile = false;
   bool _isSavingProfile = false;
   bool _isUpdatingPassword = false;
   bool _obscureCurrent = true;
@@ -43,13 +59,17 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
   @override
   void initState() {
     super.initState();
-    _fullNameCtrl = TextEditingController(text: 'Dra. Valeria Morales');
+    _originalEmail = widget.initialEmail.trim();
+    _fullNameCtrl = TextEditingController();
     _emailCtrl = TextEditingController(text: widget.initialEmail);
-    _ciCtrl = TextEditingController(text: '7845120 SC');
-    _phoneCtrl = TextEditingController(text: '+591 70012345');
-    _specialtyCtrl = TextEditingController(text: 'Pediatría');
+    _ciCtrl = TextEditingController();
+    _phoneCtrl = TextEditingController();
+    _specialtyCtrl = TextEditingController(text: 'Sin asignar');
+    _consultorioCtrl = TextEditingController();
+
     _fullNameCtrl.addListener(_onHeaderFieldsChanged);
     _emailCtrl.addListener(_onHeaderFieldsChanged);
+    _loadProfileData();
   }
 
   void _onHeaderFieldsChanged() {
@@ -65,36 +85,235 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
     _ciCtrl.dispose();
     _phoneCtrl.dispose();
     _specialtyCtrl.dispose();
+    _consultorioCtrl.dispose();
     _currentPasswordCtrl.dispose();
     _newPasswordCtrl.dispose();
     _confirmPasswordCtrl.dispose();
     super.dispose();
   }
 
-  void _showSnack(String msg, {bool isError = false}) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        margin: const EdgeInsets.all(16),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        content: Text(
-          msg,
-          style: const TextStyle(fontWeight: FontWeight.w600),
-        ),
-        backgroundColor: isError ? AppColors.errorRed : _tealVibrant,
-      ),
-    );
+  String? _cleanNullable(dynamic raw) {
+    if (raw == null) return null;
+    final s = raw.toString().trim();
+    if (s.isEmpty || s.toLowerCase() == 'null') return null;
+    return s;
   }
+
+  String _extractApiError(http.Response response, String fallback) {
+    try {
+      if (response.body.isEmpty) return '$fallback (${response.statusCode})';
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      if (decoded is Map<String, dynamic>) {
+        final detail = decoded['detail'];
+        if (detail is String && detail.isNotEmpty) return detail;
+        if (detail is List && detail.isNotEmpty) {
+          final first = detail.first;
+          if (first is Map<String, dynamic> && first['msg'] != null) {
+            return first['msg'].toString();
+          }
+        }
+        if (decoded['message'] is String &&
+            decoded['message'].toString().isNotEmpty) {
+          return decoded['message'].toString();
+        }
+      }
+    } catch (_) {}
+    return '$fallback (${response.statusCode})';
+  }
+
+  void _showSnack(String msg, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          margin: const EdgeInsets.all(16),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          content: Text(
+            msg,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          backgroundColor: isError ? AppColors.errorRed : _tealVibrant,
+        ),
+      );
+  }
+
+  Future<String?> _resolveSpecialtyName(String serviceId) async {
+    try {
+      final uri = Uri.parse('${ApiConfig.baseUrl}/services');
+      final response = await http
+          .get(uri, headers: AuthService.authHeaders())
+          .timeout(const Duration(seconds: 10));
+
+      if (response.statusCode < 200 ||
+          response.statusCode >= 300 ||
+          response.body.isEmpty) {
+        return null;
+      }
+
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final items = decoded is List
+          ? decoded
+          : (decoded is Map<String, dynamic> && decoded['items'] is List
+              ? decoded['items'] as List
+              : const <dynamic>[]);
+
+      for (final raw in items) {
+        if (raw is Map<String, dynamic> &&
+            raw['id']?.toString() == serviceId) {
+          final nombre = _cleanNullable(raw['nombre']);
+          if (nombre != null) return nombre;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _applyProfileJson(Map<String, dynamic> data) async {
+    final fullName = _cleanNullable(data['full_name']) ?? '';
+    final email = _cleanNullable(data['email']) ?? '';
+    final ci = _cleanNullable(data['identity_card']) ?? '';
+    final phone = _cleanNullable(data['phone']) ?? '';
+    final rawServiceId = _cleanNullable(data['service_id']);
+    final consultorio = _cleanNullable(data['consultorio']) ?? '';
+
+    String? specialtyName;
+    if (rawServiceId != null) {
+      specialtyName = await _resolveSpecialtyName(rawServiceId);
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _fullNameCtrl.text = fullName;
+      _originalFullName = fullName;
+
+      if (email.isNotEmpty) {
+        _emailCtrl.text = email;
+        _originalEmail = email;
+      }
+
+      _ciCtrl.text = ci;
+      _originalCi = ci;
+
+      _phoneCtrl.text = phone;
+      _originalPhone = phone;
+
+      _consultorioCtrl.text = consultorio;
+      _originalConsultorio = consultorio;
+
+      _serviceId = rawServiceId;
+      _specialtyCtrl.text = specialtyName ??
+          (_serviceId != null ? _serviceId! : 'Sin asignar');
+    });
+  }
+
+  Future<void> _loadProfileData() async {
+    setState(() => _isLoadingProfile = true);
+    try {
+      final uri = Uri.parse('${ApiConfig.baseUrl}/auth/me');
+      final response = await http
+          .get(uri, headers: AuthService.authHeaders())
+          .timeout(const Duration(seconds: 12));
+
+      if (!mounted) return;
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        _showSnack(
+          _extractApiError(response, 'No se pudo cargar el perfil'),
+          isError: true,
+        );
+        return;
+      }
+
+      if (response.body.isNotEmpty) {
+        final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+        if (decoded is Map<String, dynamic>) {
+          await _applyProfileJson(decoded);
+        }
+      }
+    } catch (_) {
+      if (!mounted) return;
+      _showSnack('Error de conexión al consultar el perfil.', isError: true);
+    } finally {
+      if (mounted) setState(() => _isLoadingProfile = false);
+    }
+  }
+
+  bool get _emailChanged =>
+      _emailCtrl.text.trim().toLowerCase() != _originalEmail.toLowerCase();
 
   Future<void> _savePersonalData() async {
     if (!_profileFormKey.currentState!.validate()) return;
 
+    final nextFullName = _fullNameCtrl.text.trim();
+    final nextCi = _ciCtrl.text.trim();
+    final nextPhone = _phoneCtrl.text.trim();
+    final nextEmail = _emailCtrl.text.trim();
+    final nextConsultorio = _consultorioCtrl.text.trim();
+
+    final body = <String, dynamic>{};
+    if (nextFullName != _originalFullName) {
+      body['full_name'] = nextFullName;
+    }
+    if (nextCi != _originalCi) {
+      body['identity_card'] = nextCi;
+    }
+    if (nextPhone != _originalPhone) {
+      body['phone'] = nextPhone;
+    }
+    if (nextConsultorio != _originalConsultorio) {
+      body['consultorio'] = nextConsultorio.isEmpty ? null : nextConsultorio;
+    }
+    if (_emailChanged) {
+      if (_currentPasswordCtrl.text.isEmpty) {
+        _showSnack(
+          'Ingresa tu contraseña actual en el panel de seguridad para cambiar el correo.',
+          isError: true,
+        );
+        return;
+      }
+      body['email'] = nextEmail;
+      body['current_password'] = _currentPasswordCtrl.text;
+    }
+
+    if (body.isEmpty) {
+      _showSnack('No hay cambios en tus datos personales para guardar.');
+      return;
+    }
+
     setState(() => _isSavingProfile = true);
     try {
-      // TODO [BACKEND]: Enviar PUT /api/v1/users/me con nombre, teléfono, CI y correo.
-      await Future<void>.delayed(const Duration(milliseconds: 350));
+      final uri = Uri.parse('${ApiConfig.baseUrl}/users/me');
+      final response = await http
+          .put(
+            uri,
+            headers: AuthService.authHeaders(),
+            body: jsonEncode(body),
+          )
+          .timeout(const Duration(seconds: 12));
+
       if (!mounted) return;
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        _showSnack(
+          _extractApiError(response, 'No se pudieron actualizar los datos'),
+          isError: true,
+        );
+        return;
+      }
+
+      if (response.body.isNotEmpty) {
+        final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+        if (decoded is Map<String, dynamic>) {
+          await _applyProfileJson(decoded);
+        }
+      }
+      _currentPasswordCtrl.clear();
       _showSnack('Datos personales actualizados correctamente.');
+    } catch (_) {
+      if (!mounted) return;
+      _showSnack('Error de conexión al guardar datos.', isError: true);
     } finally {
       if (mounted) setState(() => _isSavingProfile = false);
     }
@@ -105,15 +324,48 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
 
     setState(() => _isUpdatingPassword = true);
     try {
-      // TODO [BACKEND]: Enviar POST /api/v1/auth/change-password con
-      // currentPassword y newPassword.
-      await Future<void>.delayed(const Duration(milliseconds: 350));
+      final uri = Uri.parse('${ApiConfig.baseUrl}/auth/change-password');
+      final response = await http
+          .post(
+            uri,
+            headers: AuthService.authHeaders(),
+            body: jsonEncode({
+              'current_password': _currentPasswordCtrl.text,
+              'new_password': _newPasswordCtrl.text,
+              'confirm_password': _confirmPasswordCtrl.text,
+            }),
+          )
+          .timeout(const Duration(seconds: 12));
+
       if (!mounted) return;
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        _showSnack(
+          _extractApiError(response, 'No se pudo actualizar la contraseña'),
+          isError: true,
+        );
+        return;
+      }
 
       _currentPasswordCtrl.clear();
       _newPasswordCtrl.clear();
       _confirmPasswordCtrl.clear();
-      _showSnack('Contraseña actualizada con éxito.');
+
+      String successMsg = 'Contraseña actualizada exitosamente.';
+      if (response.body.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+          if (decoded is Map<String, dynamic> &&
+              decoded['message'] is String &&
+              decoded['message'].toString().isNotEmpty) {
+            successMsg = decoded['message'].toString();
+          }
+        } catch (_) {}
+      }
+      _showSnack(successMsg);
+    } catch (_) {
+      if (!mounted) return;
+      _showSnack('Error de conexión al cambiar contraseña.', isError: true);
     } finally {
       if (mounted) setState(() => _isUpdatingPassword = false);
     }
@@ -363,8 +615,40 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
         label: 'Teléfono',
         icon: Icons.phone_outlined,
       ),
-      validator: (v) =>
-          (v == null || v.trim().isEmpty) ? 'Requerido' : null,
+      validator: (v) {
+        final val = v?.trim() ?? '';
+        if (val.isEmpty) return 'Requerido';
+        if (!_boliviaPhoneRegex.hasMatch(val)) {
+          return 'Usa 8 dígitos iniciando con 6 o 7';
+        }
+        return null;
+      },
+    );
+
+    final specialtyField = TextFormField(
+      controller: _specialtyCtrl,
+      readOnly: true,
+      decoration: _inputDecoration(
+        label: 'Especialidad asignada',
+        icon: Icons.medical_information_outlined,
+        readOnly: true,
+      ),
+    );
+
+    final consultorioField = TextFormField(
+      controller: _consultorioCtrl,
+      maxLength: _maxConsultorioLength,
+      decoration: _inputDecoration(
+        label: 'Consultorio',
+        icon: Icons.meeting_room_outlined,
+      ),
+      validator: (v) {
+        final trimmed = v?.trim() ?? '';
+        if (trimmed.length > _maxConsultorioLength) {
+          return 'Máximo $_maxConsultorioLength caracteres';
+        }
+        return null;
+      },
     );
 
     final savePersonalButton = ElevatedButton.icon(
@@ -413,7 +697,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                 icon: Icons.badge_rounded,
                 title: 'Datos personales',
                 subtitle:
-                    'Información principal de identificación y contacto.',
+                    'Información principal de identificación, contacto y consultorio.',
                 accentColor: _tealVibrant,
               ),
               const SizedBox(height: 18),
@@ -457,15 +741,18 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                 },
               ),
               const SizedBox(height: 14),
-              TextFormField(
-                controller: _specialtyCtrl,
-                readOnly: true,
-                decoration: _inputDecoration(
-                  label: 'Especialidad asignada',
-                  icon: Icons.medical_information_outlined,
-                  readOnly: true,
+              if (stackCiPhone) ...[
+                specialtyField,
+                const SizedBox(height: 14),
+                consultorioField,
+              ] else
+                Row(
+                  children: [
+                    Expanded(child: specialtyField),
+                    const SizedBox(width: 12),
+                    Expanded(child: consultorioField),
+                  ],
                 ),
-              ),
               const SizedBox(height: 22),
               _wrapActionButton(
                 button: savePersonalButton,
@@ -526,7 +813,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                 icon: Icons.shield_outlined,
                 title: 'Actualizar contraseña',
                 subtitle:
-                    'Usa al menos 8 caracteres para mantener protegida tu cuenta médica.',
+                    'Usa entre 8 y 72 bytes para proteger tu cuenta (también requerida si cambias de correo).',
                 accentColor: _indigoAccent,
               ),
               const SizedBox(height: 18),
@@ -549,9 +836,12 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                     ),
                   ),
                 ),
-                validator: (v) => (v == null || v.isEmpty)
-                    ? 'Ingresa tu contraseña actual'
-                    : null,
+                validator: (v) {
+                  if (_emailChanged && (v == null || v.isEmpty)) {
+                    return 'Requerida para cambiar de correo';
+                  }
+                  return null;
+                },
               ),
               const SizedBox(height: 14),
               TextFormField(
@@ -573,10 +863,14 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                   ),
                 ),
                 validator: (v) {
-                  if (v == null || v.length < 8) {
+                  final val = v ?? '';
+                  if (val.length < 8) {
                     return 'Mínimo 8 caracteres';
                   }
-                  if (v == _currentPasswordCtrl.text) {
+                  if (utf8.encode(val).length > 72) {
+                    return 'Máximo 72 bytes';
+                  }
+                  if (val == _currentPasswordCtrl.text) {
                     return 'Elige una contraseña distinta a la actual';
                   }
                   return null;
@@ -660,6 +954,13 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                     fullName: _fullNameCtrl.text,
                     email: _emailCtrl.text,
                   ),
+                  if (_isLoadingProfile) ...[
+                    const SizedBox(height: 10),
+                    const LinearProgressIndicator(
+                      color: _tealVibrant,
+                      backgroundColor: Colors.transparent,
+                    ),
+                  ],
                   SizedBox(height: sectionGap),
                   formsLayout,
                 ],

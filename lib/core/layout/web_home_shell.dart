@@ -169,7 +169,13 @@ class _WebHomeShellState extends State<WebHomeShell> {
     if (_visibleSections.isEmpty) {
       _selectedIndex = 0;
     } else if (resetIndex || _selectedIndex >= _visibleSections.length) {
-      _selectedIndex = 0;
+      if (widget.role == UserRole.doctor) {
+        final liveQueueIdx =
+            _visibleSections.indexWhere((s) => s.id == 'live_queue');
+        _selectedIndex = liveQueueIdx != -1 ? liveQueueIdx : 0;
+      } else {
+        _selectedIndex = 0;
+      }
     }
   }
 

@@ -1,48 +1,14 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+
+import '../../../../core/api_config.dart';
 import '../../../../core/theme/app_colors.dart';
-
-enum StaffRole { admin, doctor }
-
-class StaffUserItem {
-  final String id;
-  final String fullName;
-  final String email;
-  final StaffRole role;
-  final String? specialty;
-  final bool isActive;
-  final DateTime createdAt;
-
-  const StaffUserItem({
-    required this.id,
-    required this.fullName,
-    required this.email,
-    required this.role,
-    this.specialty,
-    required this.isActive,
-    required this.createdAt,
-  });
-
-  StaffUserItem copyWith({
-    String? id,
-    String? fullName,
-    String? email,
-    StaffRole? role,
-    String? specialty,
-    bool clearSpecialty = false,
-    bool? isActive,
-    DateTime? createdAt,
-  }) {
-    return StaffUserItem(
-      id: id ?? this.id,
-      fullName: fullName ?? this.fullName,
-      email: email ?? this.email,
-      role: role ?? this.role,
-      specialty: clearSpecialty ? null : (specialty ?? this.specialty),
-      isActive: isActive ?? this.isActive,
-      createdAt: createdAt ?? this.createdAt,
-    );
-  }
-}
+import '../../../../services/auth_service.dart';
+import '../widgets/staff_user_form_dialog.dart';
+import '../widgets/staff_user_models.dart';
 
 class ManageUsersScreen extends StatefulWidget {
   const ManageUsersScreen({super.key});
@@ -52,7 +18,6 @@ class ManageUsersScreen extends StatefulWidget {
 }
 
 class _ManageUsersScreenState extends State<ManageUsersScreen> {
-  // Paleta viva y con contraste sobre AppColors (misma de DoctorAgendaScreen)
   static const Color _canvasTint = Color(0xFFEAF2F5);
   static const Color _cardTint = Color(0xFFF4F9FB);
   static const Color _tealVibrant = Color(0xFF0F766E);
@@ -60,64 +25,165 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
   static const Color _indigoAccent = Color(0xFF1D4ED8);
   static const Color _amberAccent = Color(0xFFD97706);
 
+  static String get _adminUsersEndpoint => '${ApiConfig.baseUrl}/admin/users';
+
   final TextEditingController _searchCtrl = TextEditingController();
+  final List<StaffSpecialtyOption> _specialties = [];
+  final List<StaffUserItem> _users = [];
+
   String _searchQuery = '';
-  String _roleFilter = 'Todos'; // 'Todos', 'Doctores', 'Admins'
+  String _roleFilter = 'Todos';
+  bool _isLoading = true;
+  bool _hasLoadError = false;
+  bool _isSubmitting = false;
+  Timer? _snackTimer;
 
-  // TODO [BACKEND]: Obtener especialidades activas desde GET /api/v1/services?active=true
-  static const List<String> _availableSpecialties = [
-    'Pediatría',
-    'Odontología',
-    'Medicina General',
-    'Cardiología',
-  ];
-
-  // TODO [BACKEND]: Cargar cuentas de usuarios desde GET /api/v1/users/staff
-  final List<StaffUserItem> _users = [
-    StaffUserItem(
-      id: 'usr-1',
-      fullName: 'Dra. Valeria Morales',
-      email: 'v.morales@mificha.bo',
-      role: StaffRole.doctor,
-      specialty: 'Pediatría',
-      isActive: true,
-      createdAt: DateTime(2026, 10, 12),
-    ),
-    StaffUserItem(
-      id: 'usr-2',
-      fullName: 'Dr. Andrés Céspedes',
-      email: 'a.cespedes@mificha.bo',
-      role: StaffRole.doctor,
-      specialty: 'Odontología',
-      isActive: true,
-      createdAt: DateTime(2026, 10, 18),
-    ),
-    StaffUserItem(
-      id: 'usr-3',
-      fullName: 'Carlos Mendoza',
-      email: 'admin@mificha.bo',
-      role: StaffRole.admin,
-      isActive: true,
-      createdAt: DateTime(2026, 9, 1),
-    ),
-    StaffUserItem(
-      id: 'usr-4',
-      fullName: 'Dr. Luis Torrico',
-      email: 'l.torrico@mificha.bo',
-      role: StaffRole.doctor,
-      specialty: 'Medicina General',
-      isActive: false,
-      createdAt: DateTime(2026, 11, 5),
-    ),
-  ];
+  @override
+  void initState() {
+    super.initState();
+    _loadData();
+  }
 
   @override
   void dispose() {
+    _snackTimer?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
 
+  String _extractApiError(http.Response response, String fallback) {
+    try {
+      if (response.body.isEmpty) return '$fallback (${response.statusCode})';
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      if (decoded is Map<String, dynamic>) {
+        final detail = decoded['detail'];
+        if (detail is String && detail.isNotEmpty) return detail;
+        if (detail is List && detail.isNotEmpty) {
+          final first = detail.first;
+          if (first is Map<String, dynamic> && first['msg'] != null) {
+            return first['msg'].toString();
+          }
+        }
+        if (decoded['message'] is String &&
+            decoded['message'].toString().isNotEmpty) {
+          return decoded['message'].toString();
+        }
+      }
+    } catch (_) {}
+    return '$fallback (${response.statusCode})';
+  }
+
+  Future<List<StaffSpecialtyOption>> _fetchSpecialties() async {
+    final uri = Uri.parse(ApiConfig.servicesEndpoint).replace(
+      queryParameters: const {'active_only': 'true'},
+    );
+    final response = await http
+        .get(uri, headers: AuthService.authHeaders())
+        .timeout(const Duration(seconds: 12));
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception('Error ${response.statusCode} al cargar especialidades');
+    }
+
+    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    if (decoded is! List) return [];
+
+    return decoded
+        .whereType<Map<String, dynamic>>()
+        .map(
+          (item) => StaffSpecialtyOption(
+            id: (item['id'] ?? '').toString(),
+            name: (item['nombre'] ?? item['name'] ?? '').toString(),
+          ),
+        )
+        .where((s) => s.id.isNotEmpty && s.name.isNotEmpty)
+        .toList();
+  }
+
+  Future<List<StaffUserItem>> _fetchStaffUsers({
+    Map<String, String> specialtyNamesById = const {},
+  }) async {
+    final response = await http
+        .get(
+          Uri.parse(_adminUsersEndpoint),
+          headers: AuthService.authHeaders(),
+        )
+        .timeout(const Duration(seconds: 12));
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception('Error ${response.statusCode} al cargar usuarios');
+    }
+
+    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    final List<dynamic> rawList;
+    if (decoded is List) {
+      rawList = decoded;
+    } else if (decoded is Map<String, dynamic> && decoded['items'] is List) {
+      rawList = decoded['items'] as List<dynamic>;
+    } else {
+      throw const FormatException('Formato inesperado de usuarios');
+    }
+
+    return rawList
+        .whereType<Map<String, dynamic>>()
+        .map(
+          (json) => StaffUserItem.fromJson(
+            json,
+            specialtyNamesById: specialtyNamesById,
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> _loadData({bool showSpinner = true}) async {
+    if (showSpinner) {
+      setState(() {
+        _isLoading = true;
+        _hasLoadError = false;
+      });
+    }
+
+    try {
+      final specs = await _fetchSpecialties();
+      final specMap = {for (final s in specs) s.id: s.name};
+      final users = await _fetchStaffUsers(specialtyNamesById: specMap);
+
+      if (!mounted) return;
+      setState(() {
+        _specialties
+          ..clear()
+          ..addAll(specs);
+        _users
+          ..clear()
+          ..addAll(users);
+        _isLoading = false;
+        _hasLoadError = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _hasLoadError = true;
+      });
+    }
+  }
+
+  String? _displaySpecialty(StaffUserItem user) {
+    if (user.role != StaffRole.doctor) return null;
+    if (user.specialtyName != null && user.specialtyName!.isNotEmpty) {
+      return user.specialtyName;
+    }
+    if (user.specialtyId != null) {
+      for (final s in _specialties) {
+        if (s.id == user.specialtyId) return s.name;
+      }
+      return user.specialtyId;
+    }
+    return null;
+  }
+
   List<StaffUserItem> get _filteredUsers {
+    final q = _searchQuery.trim().toLowerCase();
     return _users.where((u) {
       final matchesRole = switch (_roleFilter) {
         'Doctores' => u.role == StaffRole.doctor,
@@ -125,20 +191,27 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
         _ => true,
       };
       if (!matchesRole) return false;
-
-      final q = _searchQuery.trim().toLowerCase();
       if (q.isEmpty) return true;
+      final specText = _displaySpecialty(u)?.toLowerCase() ?? '';
       return u.fullName.toLowerCase().contains(q) ||
           u.email.toLowerCase().contains(q) ||
-          (u.specialty?.toLowerCase().contains(q) ?? false);
+          u.consultorio.toLowerCase().contains(q) ||
+          specText.contains(q);
     }).toList();
   }
 
   void _showSnack(String msg, {bool isError = false}) {
-    ScaffoldMessenger.of(context)
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+
+    _snackTimer?.cancel();
+    final duration = Duration(seconds: isError ? 5 : 3);
+
+    messenger
       ..clearSnackBars()
       ..showSnackBar(
         SnackBar(
+          duration: duration,
           behavior: SnackBarBehavior.floating,
           margin: const EdgeInsets.all(16),
           shape:
@@ -150,325 +223,180 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
           backgroundColor: isError ? AppColors.errorRed : _tealVibrant,
         ),
       );
-  }
 
-  OutlineInputBorder _outline(Color color, {double width = 1}) {
-    return OutlineInputBorder(
-      borderRadius: BorderRadius.circular(10),
-      borderSide: BorderSide(color: color, width: width),
-    );
+    _snackTimer = Timer(duration, () {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+    });
   }
 
   Future<void> _openUserForm({StaffUserItem? existing}) async {
-    final nameCtrl = TextEditingController(text: existing?.fullName ?? '');
-    final emailCtrl = TextEditingController(text: existing?.email ?? '');
-    StaffRole selectedRole = existing?.role ?? StaffRole.doctor;
-    String? selectedSpecialty =
-        existing?.specialty ?? _availableSpecialties.first;
-    final formKey = GlobalKey<FormState>();
-    final isCompact = MediaQuery.sizeOf(context).width < 600;
+    if (_isSubmitting) return;
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            final isDoctor = selectedRole == StaffRole.doctor;
-
-            return AlertDialog(
-              backgroundColor: _cardTint,
-              insetPadding: EdgeInsets.symmetric(
-                horizontal: isCompact ? 16 : 28,
-                vertical: 24,
-              ),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-                side: BorderSide(color: _tealBright.withValues(alpha: 0.35)),
-              ),
-              title: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: _tealVibrant.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: const Icon(
-                      Icons.person_add_alt_1_rounded,
-                      color: _tealVibrant,
-                      size: 20,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      existing == null
-                          ? 'Registrar Nuevo Usuario'
-                          : 'Editar Cuenta de Usuario',
-                      style: TextStyle(
-                        fontSize: isCompact ? 16 : 18,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.navyPrimary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              content: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 460),
-                child: SingleChildScrollView(
-                  child: Form(
-                    key: formKey,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        TextFormField(
-                          controller: nameCtrl,
-                          decoration: InputDecoration(
-                            filled: true,
-                            fillColor: AppColors.surfaceWhite,
-                            labelText: 'Nombre completo',
-                            hintText: 'Ej. Dra. Marcela Flores',
-                            border: _outline(
-                              AppColors.navyPrimary.withValues(alpha: 0.14),
-                            ),
-                            enabledBorder: _outline(
-                              AppColors.navyPrimary.withValues(alpha: 0.14),
-                            ),
-                            focusedBorder: _outline(_tealBright, width: 1.7),
-                          ),
-                          validator: (v) => (v == null || v.trim().isEmpty)
-                              ? 'Ingresa el nombre completo'
-                              : null,
-                        ),
-                        const SizedBox(height: 14),
-                        TextFormField(
-                          controller: emailCtrl,
-                          keyboardType: TextInputType.emailAddress,
-                          decoration: InputDecoration(
-                            filled: true,
-                            fillColor: AppColors.surfaceWhite,
-                            labelText: 'Correo electrónico',
-                            hintText: 'usuario@mificha.bo',
-                            border: _outline(
-                              AppColors.navyPrimary.withValues(alpha: 0.14),
-                            ),
-                            enabledBorder: _outline(
-                              AppColors.navyPrimary.withValues(alpha: 0.14),
-                            ),
-                            focusedBorder: _outline(_tealBright, width: 1.7),
-                          ),
-                          validator: (v) {
-                            final val = v?.trim() ?? '';
-                            if (val.isEmpty || !val.contains('@')) {
-                              return 'Ingresa un correo electrónico válido';
-                            }
-                            final duplicated = _users.any(
-                              (u) =>
-                                  u.id != existing?.id &&
-                                  u.email.toLowerCase() == val.toLowerCase(),
-                            );
-                            if (duplicated) {
-                              return 'Ese correo ya está registrado';
-                            }
-                            return null;
-                          },
-                        ),
-                        const SizedBox(height: 14),
-                        DropdownButtonFormField<StaffRole>(
-                          initialValue: selectedRole,
-                          decoration: InputDecoration(
-                            filled: true,
-                            fillColor: AppColors.surfaceWhite,
-                            labelText: 'Rol',
-                            border: _outline(
-                              AppColors.navyPrimary.withValues(alpha: 0.14),
-                            ),
-                            enabledBorder: _outline(
-                              AppColors.navyPrimary.withValues(alpha: 0.14),
-                            ),
-                            focusedBorder: _outline(_tealBright, width: 1.7),
-                          ),
-                          items: const [
-                            DropdownMenuItem(
-                              value: StaffRole.doctor,
-                              child: Text('Doctor'),
-                            ),
-                            DropdownMenuItem(
-                              value: StaffRole.admin,
-                              child: Text('Administrador'),
-                            ),
-                          ],
-                          onChanged: (val) {
-                            if (val == null) return;
-                            setDialogState(() {
-                              selectedRole = val;
-                              if (selectedRole == StaffRole.doctor &&
-                                  selectedSpecialty == null) {
-                                selectedSpecialty =
-                                    _availableSpecialties.first;
-                              }
-                            });
-                          },
-                        ),
-                        if (isDoctor) ...[
-                          const SizedBox(height: 14),
-                          DropdownButtonFormField<String>(
-                            initialValue: selectedSpecialty,
-                            decoration: InputDecoration(
-                              filled: true,
-                              fillColor: AppColors.surfaceWhite,
-                              labelText: 'Especialidad asignada',
-                              border: _outline(
-                                AppColors.navyPrimary.withValues(alpha: 0.14),
-                              ),
-                              enabledBorder: _outline(
-                                AppColors.navyPrimary.withValues(alpha: 0.14),
-                              ),
-                              focusedBorder: _outline(_tealBright, width: 1.7),
-                            ),
-                            items: _availableSpecialties
-                                .map(
-                                  (sp) => DropdownMenuItem(
-                                    value: sp,
-                                    child: Text(sp),
-                                  ),
-                                )
-                                .toList(),
-                            onChanged: (val) {
-                              setDialogState(() => selectedSpecialty = val);
-                            },
-                            validator: (v) =>
-                                isDoctor && (v == null || v.isEmpty)
-                                    ? 'Selecciona una especialidad para el doctor'
-                                    : null,
-                          ),
-                        ],
-                        if (existing == null) ...[
-                          const SizedBox(height: 14),
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: AppColors.surfaceWhite,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: _tealVibrant.withValues(alpha: 0.22),
-                              ),
-                            ),
-                            child: const Row(
-                              children: [
-                                Icon(
-                                  Icons.mark_email_read_outlined,
-                                  size: 18,
-                                  color: _tealVibrant,
-                                ),
-                                SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    'Se generará una contraseña temporal cifrada y se enviará al correo indicado.',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: AppColors.slateText,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext, false),
-                  child: const Text(
-                    'Cancelar',
-                    style: TextStyle(
-                      color: AppColors.slateText,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                _AnimatedBounceButton(
-                  onTap: () {
-                    if (!formKey.currentState!.validate()) return;
-                    Navigator.pop(dialogContext, true);
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 11,
-                    ),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [_tealVibrant, _tealBright],
-                      ),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      existing == null ? 'Crear Cuenta' : 'Guardar',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-
-    if (confirmed != true) return;
-
-    final fullName = nameCtrl.text.trim();
-    final email = emailCtrl.text.trim();
-    final isDoctor = selectedRole == StaffRole.doctor;
-
-    setState(() {
-      if (existing == null) {
-        // TODO [BACKEND]: POST /api/v1/users/staff
-        _users.insert(
-          0,
-          StaffUserItem(
-            id: 'usr-${DateTime.now().millisecondsSinceEpoch}',
-            fullName: fullName,
-            email: email,
-            role: selectedRole,
-            specialty: isDoctor ? selectedSpecialty : null,
-            isActive: true,
-            createdAt: DateTime.now(),
-          ),
-        );
-      } else {
-        // TODO [BACKEND]: PUT /api/v1/users/staff/${existing.id}
-        final idx = _users.indexWhere((u) => u.id == existing.id);
-        if (idx != -1) {
-          _users[idx] = existing.copyWith(
-            fullName: fullName,
-            email: email,
-            role: selectedRole,
-            specialty: isDoctor ? selectedSpecialty : null,
-            clearSpecialty: !isDoctor,
-          );
+    if (existing == null && _specialties.isEmpty) {
+      try {
+        final specs = await _fetchSpecialties();
+        if (mounted && specs.isNotEmpty) {
+          setState(() {
+            _specialties
+              ..clear()
+              ..addAll(specs);
+          });
         }
-      }
-    });
+      } catch (_) {}
+    }
 
-    _showSnack(
-      existing == null
-          ? 'Cuenta creada para $fullName. Credenciales temporales enviadas a $email.'
-          : 'Cuenta de $fullName actualizada.',
+    if (!mounted) return;
+
+    final emailsLower = _users
+        .where((u) => u.id != existing?.id)
+        .map((u) => u.email.toLowerCase())
+        .toSet();
+
+    final formResult = await showDialog<StaffUserFormResult>(
+      context: context,
+      builder: (_) => StaffUserFormDialog(
+        existing: existing,
+        specialties: _specialties,
+        existingEmailsLower: emailsLower,
+      ),
     );
+
+    if (formResult == null || !mounted) return;
+
+    final isDoctor = formResult.role == StaffRole.doctor;
+    final roleApiValue = isDoctor ? 'doctor' : 'admin';
+
+    setState(() => _isSubmitting = true);
+    try {
+      if (existing == null) {
+        final response = await http
+            .post(
+              Uri.parse(_adminUsersEndpoint),
+              headers: AuthService.authHeaders(),
+              body: jsonEncode({
+                'full_name': formResult.fullName,
+                'email': formResult.email,
+                'role': roleApiValue,
+                'especialidad_id': isDoctor ? formResult.specialtyId : null,
+                'consultorio': formResult.consultorio,
+              }),
+            )
+            .timeout(const Duration(seconds: 15));
+
+        if (!mounted) return;
+
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          _showSnack(
+            _extractApiError(response, 'No se pudo registrar el usuario'),
+            isError: true,
+          );
+          return;
+        }
+
+        String? emailStatus;
+        if (response.body.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+            if (decoded is Map<String, dynamic>) {
+              emailStatus = decoded['email_status']?.toString();
+            }
+          } catch (_) {}
+        }
+
+        await _loadData(showSpinner: false);
+        if (!mounted) return;
+
+        final statusSuffix = (emailStatus != null && emailStatus.isNotEmpty)
+            ? ' (correo: $emailStatus)'
+            : '';
+        _showSnack('Cuenta creada para ${formResult.fullName}$statusSuffix.');
+      } else {
+        final selectedSpecName = isDoctor
+            ? _specialties
+                .where((s) => s.id == formResult.specialtyId)
+                .map((s) => s.name)
+                .firstOrNull
+            : null;
+        setState(() {
+          final idx = _users.indexWhere((u) => u.id == existing.id);
+          if (idx != -1) {
+            _users[idx] = existing.copyWith(
+              fullName: formResult.fullName,
+              email: formResult.email,
+              role: formResult.role,
+              specialtyId: isDoctor ? formResult.specialtyId : null,
+              specialtyName: selectedSpecName,
+              clearSpecialty: !isDoctor,
+              consultorio: formResult.consultorio,
+            );
+          }
+        });
+        _showSnack('Cuenta de ${formResult.fullName} actualizada.');
+      }
+    } catch (_) {
+      if (!mounted) return;
+      _showSnack(
+        'Error de conexión con el servidor al guardar la cuenta.',
+        isError: true,
+      );
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
   }
 
-  void _toggleUserActive(StaffUserItem user, bool active) {
-    // TODO [BACKEND]: PATCH /api/v1/users/staff/${user.id}/status
+  Future<void> _resendCredentialsEmail(StaffUserItem user) async {
+    if (_isSubmitting || user.id.isEmpty) return;
+
+    setState(() => _isSubmitting = true);
+    try {
+      final uri = Uri.parse('$_adminUsersEndpoint/${user.id}/resend-email');
+      final response = await http
+          .post(uri, headers: AuthService.authHeaders())
+          .timeout(const Duration(seconds: 15));
+
+      if (!mounted) return;
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        _showSnack(
+          _extractApiError(response, 'No se pudo reenviar el correo'),
+          isError: true,
+        );
+        return;
+      }
+
+      String message = 'Correo con credenciales reenviado a ${user.email}.';
+      String? emailStatus;
+
+      if (response.body.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+          if (decoded is Map<String, dynamic>) {
+            final apiMsg = decoded['message']?.toString();
+            if (apiMsg != null && apiMsg.isNotEmpty) {
+              message = apiMsg;
+            }
+            emailStatus = decoded['email_status']?.toString();
+          }
+        } catch (_) {}
+      }
+
+      final suffix = (emailStatus != null && emailStatus.isNotEmpty)
+          ? ' (estado: $emailStatus)'
+          : '';
+      _showSnack('$message$suffix');
+    } catch (_) {
+      if (!mounted) return;
+      _showSnack(
+        'Error de conexión al reenviar el correo de credenciales.',
+        isError: true,
+      );
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
+  Future<void> _toggleUserActive(StaffUserItem user, bool active) async {
+    final previous = user;
     setState(() {
       final idx = _users.indexWhere((u) => u.id == user.id);
       if (idx != -1) {
@@ -476,11 +404,48 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
       }
     });
 
-    _showSnack(
-      active
-          ? 'Cuenta de ${user.fullName} activada.'
-          : 'Cuenta de ${user.fullName} desactivada.',
-    );
+    try {
+      final uri = Uri.parse('$_adminUsersEndpoint/${user.id}/status');
+      final response = await http
+          .patch(
+            uri,
+            headers: AuthService.authHeaders(),
+            body: jsonEncode({'is_active': active}),
+          )
+          .timeout(const Duration(seconds: 12));
+
+      if (!mounted) return;
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        setState(() {
+          final idx = _users.indexWhere((u) => u.id == previous.id);
+          if (idx != -1) _users[idx] = previous;
+        });
+        _showSnack(
+          _extractApiError(response, 'No se pudo cambiar el estado'),
+          isError: true,
+        );
+        return;
+      }
+
+      await _loadData(showSpinner: false);
+      if (!mounted) return;
+      _showSnack(
+        active
+            ? 'Cuenta de ${user.fullName} activada.'
+            : 'Cuenta de ${user.fullName} desactivada.',
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        final idx = _users.indexWhere((u) => u.id == previous.id);
+        if (idx != -1) _users[idx] = previous;
+      });
+      _showSnack(
+        'Error de conexión al actualizar el estado de la cuenta.',
+        isError: true,
+      );
+    }
   }
 
   String _formatDate(DateTime dt) {
@@ -496,7 +461,7 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
     required double titleFontSize,
     required double bodyFontSize,
   }) {
-    final ctaButton = _AnimatedBounceButton(
+    final ctaButton = StaffBounceButton(
       onTap: () => _openUserForm(),
       child: Container(
         padding: EdgeInsets.symmetric(
@@ -616,7 +581,7 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
       controller: _searchCtrl,
       onChanged: (v) => setState(() => _searchQuery = v),
       decoration: InputDecoration(
-        hintText: 'Buscar por nombre, correo o especialidad...',
+        hintText: 'Buscar por nombre, correo, consultorio o especialidad...',
         prefixIcon: const Icon(
           Icons.search_rounded,
           color: _tealVibrant,
@@ -637,9 +602,10 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
         fillColor: AppColors.surfaceWhite,
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-        border: _outline(AppColors.navyPrimary.withValues(alpha: 0.14)),
-        enabledBorder: _outline(AppColors.navyPrimary.withValues(alpha: 0.14)),
-        focusedBorder: _outline(_tealBright, width: 1.7),
+        border: staffInputOutline(AppColors.navyPrimary.withValues(alpha: 0.14)),
+        enabledBorder:
+            staffInputOutline(AppColors.navyPrimary.withValues(alpha: 0.14)),
+        focusedBorder: staffInputOutline(_tealBright, width: 1.7),
       ),
     );
 
@@ -650,7 +616,7 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         for (final role in roles)
-          _FilterPillButton(
+          StaffFilterPill(
             label: role,
             selected: _roleFilter == role,
             onTap: () => setState(() => _roleFilter = role),
@@ -695,9 +661,59 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
     );
   }
 
+  Widget _buildUserActions(StaffUserItem user) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Tooltip(
+          message: 'Reenviar credenciales por correo',
+          child: StaffBounceButton(
+            onTap: _isSubmitting ? null : () => _resendCredentialsEmail(user),
+            child: Container(
+              padding: const EdgeInsets.all(7),
+              decoration: BoxDecoration(
+                color: _tealVibrant.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Icon(
+                Icons.mark_email_unread_outlined,
+                size: 18,
+                color: _tealVibrant,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        StaffBounceButton(
+          onTap: () => _openUserForm(existing: user),
+          child: Container(
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(
+              color: _indigoAccent.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: const Icon(
+              Icons.edit_outlined,
+              size: 18,
+              color: _indigoAccent,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Switch(
+          value: user.isActive,
+          activeThumbColor: Colors.white,
+          activeTrackColor: _tealVibrant,
+          onChanged: (val) => _toggleUserActive(user, val),
+        ),
+      ],
+    );
+  }
+
   Widget _buildUserMobileCard(StaffUserItem user) {
     final isDoctor = user.role == StaffRole.doctor;
     final roleColor = isDoctor ? _tealVibrant : _indigoAccent;
+    final specialtyLabel = _displaySpecialty(user);
 
     return Container(
       width: double.infinity,
@@ -754,10 +770,7 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
           const SizedBox(height: 8),
           Text(
             user.email,
-            style: const TextStyle(
-              fontSize: 13,
-              color: AppColors.slateText,
-            ),
+            style: const TextStyle(fontSize: 13, color: AppColors.slateText),
           ),
           const SizedBox(height: 8),
           Wrap(
@@ -765,7 +778,7 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (user.specialty != null)
+              if (specialtyLabel != null)
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
@@ -776,7 +789,7 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
-                    user.specialty!,
+                    specialtyLabel,
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
@@ -784,6 +797,14 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
                     ),
                   ),
                 ),
+              Text(
+                'Consultorio: ${user.consultorio}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.navyPrimary,
+                ),
+              ),
               Text(
                 'Alta: ${_formatDate(user.createdAt)}',
                 style: const TextStyle(
@@ -808,32 +829,7 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
                   color: user.isActive ? _tealVibrant : _amberAccent,
                 ),
               ),
-              Row(
-                children: [
-                  _AnimatedBounceButton(
-                    onTap: () => _openUserForm(existing: user),
-                    child: Container(
-                      padding: const EdgeInsets.all(7),
-                      decoration: BoxDecoration(
-                        color: _indigoAccent.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Icon(
-                        Icons.edit_outlined,
-                        size: 18,
-                        color: _indigoAccent,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Switch(
-                    value: user.isActive,
-                    activeThumbColor: Colors.white,
-                    activeTrackColor: _tealVibrant,
-                    onChanged: (val) => _toggleUserActive(user, val),
-                  ),
-                ],
-              ),
+              _buildUserActions(user),
             ],
           ),
         ],
@@ -883,6 +879,7 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
                 DataColumn(label: Text('Correo')),
                 DataColumn(label: Text('Rol')),
                 DataColumn(label: Text('Especialidad')),
+                DataColumn(label: Text('Consultorio')),
                 DataColumn(label: Text('Alta')),
                 DataColumn(label: Text('Estado')),
                 DataColumn(label: Text('Acciones')),
@@ -890,6 +887,7 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
               rows: rows.map((user) {
                 final isDoctor = user.role == StaffRole.doctor;
                 final roleBadgeColor = isDoctor ? _tealVibrant : _indigoAccent;
+                final specialtyLabel = _displaySpecialty(user) ?? '—';
 
                 return DataRow(
                   cells: [
@@ -937,7 +935,8 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
                         ),
                       ),
                     ),
-                    DataCell(Text(user.specialty ?? '—')),
+                    DataCell(Text(specialtyLabel)),
+                    DataCell(Text(user.consultorio)),
                     DataCell(Text(_formatDate(user.createdAt))),
                     DataCell(
                       Container(
@@ -961,35 +960,7 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
                         ),
                       ),
                     ),
-                    DataCell(
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _AnimatedBounceButton(
-                            onTap: () => _openUserForm(existing: user),
-                            child: Container(
-                              padding: const EdgeInsets.all(7),
-                              decoration: BoxDecoration(
-                                color: _indigoAccent.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: const Icon(
-                                Icons.edit_outlined,
-                                size: 18,
-                                color: _indigoAccent,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Switch(
-                            value: user.isActive,
-                            activeThumbColor: Colors.white,
-                            activeTrackColor: _tealVibrant,
-                            onChanged: (val) => _toggleUserActive(user, val),
-                          ),
-                        ],
-                      ),
-                    ),
+                    DataCell(_buildUserActions(user)),
                   ],
                 );
               }).toList(),
@@ -1053,47 +1024,94 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
                         ),
                       ],
                     ),
-                    child: rows.isEmpty
-                        ? Padding(
-                            padding: const EdgeInsets.all(28),
+                    child: _isLoading
+                        ? const Padding(
+                            padding: EdgeInsets.all(40),
                             child: Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.people_outline_rounded,
-                                    size: 38,
-                                    color: _tealVibrant.withValues(alpha: 0.75),
-                                  ),
-                                  const SizedBox(height: 10),
-                                  const Text(
-                                    'No se encontraron cuentas con ese criterio.',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppColors.slateText,
-                                    ),
-                                  ),
-                                ],
+                              child: CircularProgressIndicator(
+                                color: _tealVibrant,
                               ),
                             ),
                           )
-                        : useCards
+                        : _hasLoadError
                             ? Padding(
-                                padding: const EdgeInsets.all(14),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    for (int i = 0; i < rows.length; i++) ...[
-                                      _buildUserMobileCard(rows[i]),
-                                      if (i < rows.length - 1)
-                                        const SizedBox(height: 10),
+                                padding: const EdgeInsets.all(28),
+                                child: Center(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.cloud_off_rounded,
+                                        size: 38,
+                                        color: _tealVibrant,
+                                      ),
+                                      const SizedBox(height: 10),
+                                      const Text(
+                                        'No pudimos cargar el personal.',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.navyPrimary,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      OutlinedButton(
+                                        onPressed: () => _loadData(),
+                                        child: const Text('Reintentar'),
+                                      ),
                                     ],
-                                  ],
+                                  ),
                                 ),
                               )
-                            : _buildUsersTable(rows, width - outerPadding * 2),
+                            : rows.isEmpty
+                                ? Padding(
+                                    padding: const EdgeInsets.all(28),
+                                    child: Center(
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.people_outline_rounded,
+                                            size: 38,
+                                            color: _tealVibrant
+                                                .withValues(alpha: 0.75),
+                                          ),
+                                          const SizedBox(height: 10),
+                                          const Text(
+                                            'No se encontraron cuentas con ese criterio.',
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600,
+                                              color: AppColors.slateText,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  )
+                                : useCards
+                                    ? Padding(
+                                        padding: const EdgeInsets.all(14),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            for (int i = 0;
+                                                i < rows.length;
+                                                i++) ...[
+                                              _buildUserMobileCard(rows[i]),
+                                              if (i < rows.length - 1)
+                                                const SizedBox(height: 10),
+                                            ],
+                                          ],
+                                        ),
+                                      )
+                                    : _buildUsersTable(
+                                        rows,
+                                        width - outerPadding * 2,
+                                      ),
                   ),
                 ],
               ),
@@ -1101,109 +1119,6 @@ class _ManageUsersScreenState extends State<ManageUsersScreen> {
           ),
         );
       },
-    );
-  }
-}
-
-class _FilterPillButton extends StatefulWidget {
-  const _FilterPillButton({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  State<_FilterPillButton> createState() => _FilterPillButtonState();
-}
-
-class _FilterPillButtonState extends State<_FilterPillButton> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    const activeColor = Color(0xFF0F766E);
-
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          decoration: BoxDecoration(
-            color: widget.selected
-                ? activeColor
-                : (_hovered
-                    ? activeColor.withValues(alpha: 0.12)
-                    : AppColors.surfaceWhite),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: widget.selected
-                  ? activeColor
-                  : activeColor.withValues(alpha: 0.25),
-            ),
-          ),
-          child: Text(
-            widget.label,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w700,
-              color: widget.selected ? Colors.white : AppColors.navyPrimary,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _AnimatedBounceButton extends StatefulWidget {
-  const _AnimatedBounceButton({
-    required this.onTap,
-    required this.child,
-  });
-
-  final VoidCallback onTap;
-  final Widget child;
-
-  @override
-  State<_AnimatedBounceButton> createState() => _AnimatedBounceButtonState();
-}
-
-class _AnimatedBounceButtonState extends State<_AnimatedBounceButton> {
-  bool _hovered = false;
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final scale = _pressed ? 0.96 : (_hovered ? 1.025 : 1.0);
-
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() {
-        _hovered = false;
-        _pressed = false;
-      }),
-      child: GestureDetector(
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.onTap,
-        child: AnimatedScale(
-          scale: scale,
-          duration: const Duration(milliseconds: 120),
-          curve: Curves.easeOutCubic,
-          child: widget.child,
-        ),
-      ),
     );
   }
 }

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../../auth/data/auth_service.dart';
+//import '../../../auth/data/auth_service.dart';
 import '../../../services/presentation/screen/manage_services_screen.dart';
 
 class AdminShellScreen extends StatefulWidget {
@@ -67,7 +67,7 @@ class _AdminShellScreenState extends State<AdminShellScreen> {
                   child: IconButton(
                     tooltip: 'Cerrar sesión',
                     onPressed: () {
-                      AuthService.logout();
+                      //AuthService.logout();
                       widget.onLogout();
                     },
                     icon: const Icon(

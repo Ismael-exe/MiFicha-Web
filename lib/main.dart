@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'core/layout/web_home_shell.dart';
 import 'core/theme/app_colors.dart';
 import 'features/auth/presentation/screens/web_login_screen.dart';
+import 'services/auth_service.dart';
 
 void main() {
   runApp(const MiFichaWebApp());
@@ -40,6 +41,7 @@ class _MiFichaWebAppState extends State<MiFichaWebApp> {
               role: _currentRole,
               userEmail: _currentEmail,
               onLogout: () {
+                AuthService.logout();
                 setState(() {
                   _isLoggedIn = false;
                   _currentEmail = '';

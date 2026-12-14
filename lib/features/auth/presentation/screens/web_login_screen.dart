@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
 import '../../../../core/layout/web_home_shell.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../data/auth_service.dart';
+import '../../../../services/auth_service.dart';
 import '../widgets/clinical_background.dart';
 import '../widgets/mificha_cross_logo.dart';
-import 'web_register_admin_screen.dart';
 
 class WebLoginScreen extends StatefulWidget {
   final void Function(UserRole role, String email) onLoginSuccess;
@@ -23,13 +22,6 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
   bool _obscurePassword = true;
   bool _isLoading = false;
 
-  // Cuentas locales de prueba. No usar estas credenciales en producción.
-  static const String _adminEmail = 'admin@mificha.bo';
-  static const String _adminPassword = '12345678';
-  static const String _doctorEmail = 'doctor@mificha.bo';
-  static const String _doctorPassword = '12345678';
-
-
   @override
   void dispose() {
     _emailController.dispose();
@@ -37,53 +29,54 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
     super.dispose();
   }
 
+  void _showError(String message) {
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          backgroundColor: AppColors.errorRed,
+        ),
+      );
+  }
+
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
 
     setState(() => _isLoading = true);
     try {
-      final email = _emailController.text.trim().toLowerCase();
+      final rawEmail = _emailController.text.trim();
+      final normalizedEmail = rawEmail.toLowerCase();
       final password = _passwordController.text;
 
-      // Acceso local para pruebas: estas cuentas no dependen del backend.
-      UserRole? demoRole;
-      if (email == _adminEmail && password == _adminPassword) {
-        demoRole = UserRole.admin;
-      } else if (email == _doctorEmail && password == _doctorPassword) {
-        demoRole = UserRole.doctor;
-      }
-
-      if (demoRole != null) {
-        if (!mounted) return;
-        widget.onLoginSuccess(demoRole, email);
-        return;
-      }
-
-      // Para cualquier otra cuenta se conserva la autenticación existente.
       final result = await AuthService.login(
-        email: email,
+        email: rawEmail,
         password: password,
       );
 
       if (!mounted) return;
 
       if (!result.success) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(result.message),
-            backgroundColor: AppColors.errorRed,
-          ),
+        _showError(result.message);
+        return;
+      }
+
+      final roleFromApi = result.role?.trim().toLowerCase();
+      if (roleFromApi == 'patient') {
+        _showError(
+          'Acceso denegado: este panel es solo para administración y médicos.',
         );
         return;
       }
 
-      // TODO [BACKEND]: Obtener el rol real desde la respuesta del login / JWT.
-      final resolvedRole =
-          email.contains('doc') || email.contains('doctor')
-              ? UserRole.doctor
-              : UserRole.admin;
+      final UserRole resolvedRole = (roleFromApi == 'doctor' ||
+              roleFromApi == 'medico' ||
+              normalizedEmail.contains('doc') ||
+              normalizedEmail.contains('doctor'))
+          ? UserRole.doctor
+          : UserRole.admin;
 
-      widget.onLoginSuccess(resolvedRole, email);
+      widget.onLoginSuccess(resolvedRole, rawEmail);
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -168,12 +161,12 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
                         TextFormField(
                           controller: _emailController,
                           keyboardType: TextInputType.emailAddress,
+                          textInputAction: TextInputAction.next,
                           decoration: _fieldDecoration(
                             label: 'Correo electrónico',
                             hint: 'correo@ejemplo.com',
                             prefixIcon: Icons.mail_outline_rounded,
                           ),
-                          /*
                           validator: (value) {
                             final v = value?.trim() ?? '';
                             if (v.isEmpty || !v.contains('@')) {
@@ -181,7 +174,6 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
                             }
                             return null;
                           },
-                          */
                         ),
                         const SizedBox(height: 14),
                         TextFormField(
@@ -208,14 +200,15 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
                               ),
                             ),
                           ),
-                          /*
                           validator: (value) {
-                            if (value == null || value.length < 8) {
+                            if (value == null || value.isEmpty) {
+                              return 'Ingresa tu contraseña';
+                            }
+                            if (value.length < 8) {
                               return 'La contraseña debe tener al menos 8 caracteres';
                             }
                             return null;
                           },
-                          */
                         ),
                         const SizedBox(height: 22),
                         SizedBox(
@@ -247,45 +240,6 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
                                     ),
                                   ),
                           ),
-                        ),
-                        const SizedBox(height: 16),
-                        const Divider(color: AppColors.borderSubtle, height: 1),
-                        const SizedBox(height: 12),
-                        // TODO [BACKEND]: Bloquear o deshabilitar el registro público cuando
-                        // ya exista el primer administrador registrado en la base de datos.
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Text(
-                              '¿No tienes una cuenta? ',
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                color: AppColors.slateText,
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: () {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) =>
-                                        const WebRegisterAdminScreen(),
-                                  ),
-                                );
-                              },
-                              style: TextButton.styleFrom(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 6),
-                              ),
-                              child: const Text(
-                                'Regístrate',
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  color: AppColors.navyPrimary,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ],
                         ),
                       ],
                     ),
