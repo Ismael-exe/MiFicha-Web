@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import '../user_role.dart';
 import '../../features/services/presentation/screen/manage_services_screen.dart';
 import '../../features/appeals/presentation/screen/resolve_appeals_screen.dart';
 import '../../features/users/presentation/screen/manage_users_screen.dart';
@@ -10,7 +11,7 @@ import '../../features/profile/presentation/screen/doctor_profile_screen.dart';
 import '../../features/agenda/presentation/screen/doctor_agenda_screen.dart';
 import '../../features/queue/presentation/screen/live_queue_screen.dart';
 
-enum UserRole { admin, doctor }
+export '../user_role.dart';
 
 class NavSectionItem {
   final String id;
